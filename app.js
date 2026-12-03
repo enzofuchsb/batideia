@@ -269,7 +269,7 @@ function iniciarApp() {
 
   /* ----- desenhos fixos ----- */
   $("quarto-fundo").innerHTML = img(SPRITES.quarto);
-  document.querySelectorAll(".ico").forEach(el => { el.innerHTML = ICONES[el.dataset.ico] || ""; });
+  document.querySelectorAll(".ico[data-ico]").forEach(el => { el.innerHTML = ICONES[el.dataset.ico] || ""; });
 
   /* ----- navegação ----- */
   document.querySelectorAll(".aba").forEach(aba => {
