@@ -1,17 +1,21 @@
 # 🦇 BatIdeia
 
-Tamagotchi em pixel art: um morcego que **come ideias** e faz **cocô de lembretes**.
-PWA feito com HTML, CSS e JavaScript puros, sem framework e sem build. Os dados ficam salvos só no aparelho (localStorage).
+> Um bichinho virtual que transforma suas ideias em lembretes.
 
-## Como funciona
-- Escreva uma ideia e toque em **ALIMENTAR**. São 3 barrigas, então até 3 ideias digerem ao mesmo tempo.
-- A digestão leva **1 hora por palavra** (máx. 60). No fim, a ideia vira um cocô (lembrete).
-- Tudo é calculado com timestamps, então a digestão continua com o app fechado.
-- Na aba **Jogos**, vencer um minigame adianta até 60 min da ideia mais atrasada (cada jogo descansa 20 min).
-- Use ⚙ (Configurações) para **exportar/importar** um backup `.json`.
+<img src="assets/bat.svg" width="160" alt="O morcego do BatIdeia">
 
-## Rodar no computador
-O service worker só funciona via `http://`, então não dá pra abrir com duplo clique. Rode um servidor local:
+Teve uma ideia? Dá pro morcego comer. Ele digere com calma, **1 hora por palavra**, e quando termina devolve a ideia como um lembrete, bem na hora de você lembrar dela.
+
+## Como se joga
+
+- 🍽️ **Alimente:** escreva a ideia e toque em ALIMENTAR. Ele digere até 3 ideias por vez.
+- ✅ **Resolva:** os lembretes prontos aparecem pelo quarto e na aba Lembretes. Fez o que tinha pra fazer? Limpe.
+- 😠 **Cuide dele:** se os lembretes se acumulam ou ficam esquecidos por dias, o morcego fica **bravo**. As barras de Fome, Humor e Limpeza mostram como ele está.
+- 🎮 **Jogue:** três minigames. Ganhar adianta a digestão em até 60 min.
+
+Funciona offline, instala na tela inicial do celular e guarda tudo só no seu aparelho.
+
+## Rodar
 
 ```bash
 python -m http.server 8000
