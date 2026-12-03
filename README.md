@@ -2,6 +2,8 @@
 
 > Um bichinho virtual que transforma suas ideias em lembretes.
 
+**Jogue agora: [batideia.vercel.app](https://batideia.vercel.app)**
+
 <img src="assets/sprites/bat-morcego.svg" width="160" alt="O morcego do BatIdeia">
 
 Teve uma ideia? Dá pro morcego comer. Ele digere com calma, **1 hora por palavra**, e quando termina devolve a ideia como um lembrete, bem na hora de você lembrar dela.
@@ -18,6 +20,26 @@ Teve uma ideia? Dá pro morcego comer. Ele digere com calma, **1 hora por palavr
 
 Funciona offline, instala na tela inicial do celular e guarda tudo só no seu aparelho. Use **Coleção → Exportar backup** de vez em quando.
 
+## Colocar o ícone na tela inicial
+
+Instalado, o BatIdeia abre em tela cheia, como um app, e funciona sem internet.
+
+**iPhone / iPad (Safari)**
+1. Abra [batideia.vercel.app](https://batideia.vercel.app) no **Safari**. No iPhone, só o Safari instala apps da web.
+2. Toque no botão **Compartilhar** (o quadrado com a seta pra cima), na barra de baixo.
+3. Role a lista e toque em **Adicionar à Tela de Início**.
+4. Confira o nome "BatIdeia" e toque em **Adicionar**, no canto de cima.
+5. Abra pelo ícone do morcego que apareceu na tela inicial.
+
+**Android (Chrome)**
+1. Abra [batideia.vercel.app](https://batideia.vercel.app) no **Chrome**.
+2. Toque no menu **⋮** (três pontinhos), no canto de cima.
+3. Toque em **Instalar app**. Em alguns celulares aparece como **Adicionar à tela inicial**.
+4. Confirme em **Instalar**.
+5. O ícone do morcego aparece na tela inicial e na gaveta de apps.
+
+> Os dados ficam no navegador onde você instalou. Trocou de celular ou de navegador? Use **Coleção → Exportar backup** no antigo e **Importar** no novo.
+
 ## Rodar
 
 ```bash
@@ -29,10 +51,3 @@ Abra http://localhost:8000.
 - `?demo` abre com dados de exemplo.
 - `?debug=1` mostra o botão **DEBUG**, com moedas, relógio (+1 h e +1 dia), fase, raridade do próximo lembrete, estado (triste, doente ou fugiu) e humor do sprite.
 - Testes da lógica: `node testes/logica.test.js`
-
-## Publicar
-
-- **GitHub Pages:** *Settings → Pages → Deploy from a branch → `main` / (root)*.
-- **Vercel:** importe o repositório com *Framework: Other*, sem comando de build.
-
-Ao mudar qualquer arquivo, aumente `VERSAO` em `sw.js` pra que os celulares baixem a versão nova.
