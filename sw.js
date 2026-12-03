@@ -1,6 +1,6 @@
 /* Service worker do BatIdeia: guarda os arquivos do app pra abrir sem internet.
    Ao mudar qualquer arquivo, aumente a VERSAO pra forçar a atualização. */
-const VERSAO = "batideia-v4";
+const VERSAO = "batideia-v5";
 const ARQUIVOS = [
   "./", "index.html", "style.css", "app.js", "manifest.webmanifest",
   "fonts/PixelifySans.woff2",

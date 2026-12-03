@@ -157,4 +157,117 @@ teste("migração da v1 preserva tudo e preenche o tipo", () => {
   assert.deepStrictEqual(m.efeitosHumor, []);
 });
 
+/* ---------- Etapa 2: raridade, fedido, moedas, entrada diária ---------- */
+const sempre = n => () => n;            // "sorte" fixa pros testes
+const DIA = 24 * HORA;
+const MEIO_DIA = new Date(2026, 0, 10, 12).getTime(); // 12h local: fora do modo noturno
+const MEIA_NOITE = new Date(2026, 0, 10, 23).getTime(); // 23h local: modo noturno
+
+teste("sorteio de raridade: chances normais e de Maluca", () => {
+  assert.strictEqual(L.sortearRaridade("livre", sempre(0.005)), "cosmico");
+  assert.strictEqual(L.sortearRaridade("livre", sempre(0.05)), "dourado");
+  assert.strictEqual(L.sortearRaridade("livre", sempre(0.07)), "comum");
+  assert.strictEqual(L.sortearRaridade("maluca", sempre(0.025)), "cosmico");
+  assert.strictEqual(L.sortearRaridade("maluca", sempre(0.17)), "dourado");
+  assert.strictEqual(L.sortearRaridade("maluca", sempre(0.19)), "comum");
+});
+
+teste("chances batem na média (10 mil sorteios)", () => {
+  const contar = tipo => { const c = { comum: 0, dourado: 0, cosmico: 0 };
+    for (let i = 0; i < 10000; i++) c[L.sortearRaridade(tipo)]++; return c; };
+  const n = contar("estudo"), m = contar("maluca");
+  assert.ok(n.dourado > 350 && n.dourado < 650, "dourado ~5%: " + n.dourado);
+  assert.ok(m.dourado > 1250 && m.dourado < 1750, "maluca dourado ~15%: " + m.dourado);
+  assert.ok(m.cosmico > 180 && m.cosmico < 420, "maluca cósmico ~3%: " + m.cosmico);
+});
+
+teste("o cocô nasce com raridade sorteada", () => {
+  const e = L.estadoNovo(T0);
+  L.alimentar(e, "x", T0, "estudo");
+  L.processarDigestao(e, T0 + HORA, sempre(0.001));
+  assert.strictEqual(e.lembretes[0].raridade, "cosmico");
+});
+
+teste("moedas ao limpar: comum 5, dourado 50, cósmico 100, Trabalho ×1,2", () => {
+  const c = (raridade, tipo = "livre") => L.moedasDoCoco({ raridade, tipo }, MEIO_DIA);
+  assert.strictEqual(c("comum"), 5);
+  assert.strictEqual(c("dourado"), 50);
+  assert.strictEqual(c("cosmico"), 100);
+  assert.strictEqual(c("comum", "trabalho"), 6);
+  assert.strictEqual(c("dourado", "trabalho"), 60);
+});
+
+teste("modo noturno (22h–6h) dobra os ganhos", () => {
+  assert.ok(L.ehNoturno(MEIA_NOITE));
+  assert.ok(L.ehNoturno(new Date(2026, 0, 10, 5, 59).getTime()));
+  assert.ok(!L.ehNoturno(new Date(2026, 0, 10, 6).getTime()));
+  assert.ok(!L.ehNoturno(new Date(2026, 0, 10, 21, 59).getTime()));
+  assert.strictEqual(L.moedasDoCoco({ raridade: "comum", tipo: "livre" }, MEIA_NOITE), 10);
+  assert.strictEqual(L.moedasVitoria(1, MEIA_NOITE), 60);
+});
+
+teste("limpar paga e soma no total", () => {
+  const e = L.estadoNovo(T0);
+  e.lembretes = [{ id: "a", texto: "x", tipo: "livre", raridade: "dourado", criadoEm: MEIO_DIA }];
+  assert.strictEqual(L.limparCoco(e, "a", MEIO_DIA), 50);
+  assert.strictEqual(e.moedas, 50);
+  assert.strictEqual(e.moedasTotal, 50);
+  assert.strictEqual(e.lembretes.length, 0);
+  assert.strictEqual(L.limparCoco(e, "nao-existe", MEIO_DIA), null);
+});
+
+teste("vitória dá 10 a 30 moedas conforme o desempenho", () => {
+  assert.strictEqual(L.moedasVitoria(0, MEIO_DIA), 10);
+  assert.strictEqual(L.moedasVitoria(0.5, MEIO_DIA), 20);
+  assert.strictEqual(L.moedasVitoria(1, MEIO_DIA), 30);
+  assert.strictEqual(L.moedasVitoria(5, MEIO_DIA), 30, "não passa de 30");
+});
+
+teste("cocô fedido (48 h+) suja e entristece mais", () => {
+  const e = L.estadoNovo(MEIO_DIA);
+  e.lembretes = [{ id: "a", texto: "x", tipo: "livre", raridade: "comum", criadoEm: MEIO_DIA }];
+  assert.ok(!L.estaFedido(e.lembretes[0], MEIO_DIA + 47 * HORA));
+  assert.ok(L.estaFedido(e.lembretes[0], MEIO_DIA + 49 * HORA));
+  assert.strictEqual(L.calcularLimpeza(e, MEIO_DIA + 47 * HORA), 80);
+  assert.strictEqual(L.calcularLimpeza(e, MEIO_DIA + 49 * HORA), 60);
+});
+
+teste("entrada diária: 10, 15, 20… até 60, uma vez por dia", () => {
+  const e = L.estadoNovo(MEIO_DIA);
+  assert.deepStrictEqual(L.entradaDiaria(e, MEIO_DIA), { ganho: 10, dias: 1 });
+  assert.strictEqual(L.entradaDiaria(e, MEIO_DIA + HORA), null, "mesmo dia não paga de novo");
+  assert.deepStrictEqual(L.entradaDiaria(e, MEIO_DIA + DIA), { ganho: 15, dias: 2 });
+  for (let d = 2; d < 15; d++) L.entradaDiaria(e, MEIO_DIA + d * DIA);
+  assert.strictEqual(L.entradaDiaria(e, MEIO_DIA + 15 * DIA).ganho, 60, "teto de 60");
+  assert.strictEqual(e.sequencia.maior, 16);
+});
+
+teste("pulou um dia: a sequência zera (volta pra 1)", () => {
+  const e = L.estadoNovo(MEIO_DIA);
+  L.entradaDiaria(e, MEIO_DIA);
+  L.entradaDiaria(e, MEIO_DIA + DIA);
+  assert.deepStrictEqual(L.entradaDiaria(e, MEIO_DIA + 3 * DIA), { ganho: 10, dias: 1 });
+  assert.strictEqual(e.sequencia.maior, 2);
+});
+
+teste("entrada diária no modo noturno vale dobrado", () => {
+  const e = L.estadoNovo(MEIA_NOITE);
+  assert.strictEqual(L.entradaDiaria(e, MEIA_NOITE).ganho, 20);
+});
+
+teste("migração preenche moedas, raridade e sequência sem perder nada", () => {
+  const v2 = {
+    versao: 2, ideias: [], efeitosHumor: [], ultimosTipos: ["estudo"],
+    lembretes: [{ id: "l1", texto: "antigo", tipo: "estudo", criadoEm: T0 }],
+    ultimaRefeicao: T0, descanso: { osso: 0, caca: 0, memoria: 0 },
+  };
+  const m = L.migrar(v2);
+  assert.strictEqual(m.versao, L.VERSAO_ESQUEMA);
+  assert.strictEqual(m.lembretes[0].raridade, "comum");
+  assert.strictEqual(m.lembretes[0].tipo, "estudo");
+  assert.strictEqual(m.moedas, 0);
+  assert.deepStrictEqual(m.ultimosTipos, ["estudo"]);
+  assert.strictEqual(m.sequencia.atual, 0);
+});
+
 console.log(`\n${ok} testes passaram`);

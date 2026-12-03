@@ -25,6 +25,12 @@
       <div id="quarto-fundo" class="quarto-fundo" aria-hidden="true"></div>
       <div id="cocos-chao" class="cocos-chao"></div>
       <div class="topo">
+        <!-- HUD: moedas, sequência de dias e lua do modo noturno -->
+        <div class="hud">
+          <span class="painel pilula" title="Moedas"><img class="pix" src="assets/sprites/icone-moeda.svg" alt="Moedas"><b id="hud-moedas">0</b></span>
+          <span class="painel pilula" title="Dias seguidos"><img class="pix" src="assets/sprites/icone-sequencia.svg" alt="Dias seguidos"><b id="hud-sequencia">0</b></span>
+          <span id="hud-noturno" class="painel pilula noturno" title="Modo noturno: ganhos em dobro" hidden><img class="pix" src="assets/sprites/icone-lua.svg" alt="">×2</span>
+        </div>
         <div class="barras">
           <div class="painel barra"><span class="rotulo">FOME</span><div class="trilho"><div id="b-fome" class="enchimento ambar"></div></div></div>
           <div class="painel barra"><span class="rotulo">HUMOR</span><div class="trilho"><div id="b-humor" class="enchimento roxo"></div></div></div>
@@ -114,6 +120,15 @@
 </div>
 
 <!-- Configurações -->
+<!-- Entrada diária -->
+<dialog id="diario" class="painel dialogo centralizado">
+  <img class="pix grande" src="assets/sprites/icone-sequencia.svg" alt="">
+  <h2 id="diario-titulo">Dia 1 seguido!</h2>
+  <p class="ganho"><img class="pix" src="assets/sprites/icone-moeda.svg" alt="Moedas"> +<span id="diario-ganho">10</span></p>
+  <p id="diario-dica" class="sub">Volte amanhã pra ganhar mais.</p>
+  <button id="diario-ok" class="btn ambar largo">PEGAR</button>
+</dialog>
+
 <dialog id="config" class="painel dialogo">
   <h2>Configurações</h2>
   <p class="sub">Tudo fica salvo só neste aparelho.</p>

@@ -30,6 +30,24 @@ const REGRAS = {
   efeitoHumorMs: 6 * HORA,   // quanto tempo dura um +15 / -10 de humor
   enjooSeguidas: 3,          // 3 ideias seguidas do mesmo tipo = enjoo
   enjooHumor: -10,
+  // Etapa 2: cocô fedido, moedas e entrada diária
+  fedidoMs: 48 * HORA,       // mais de 48 h sem limpar = cocô fedido
+  fedidoLimpeza: 40,         // fedido suja o dobro (normal é 20)
+  fedidoHumor: 10,           // e cada fedido tira 10 de humor
+  vitoriaMin: 10, vitoriaMax: 30, // moedas por vencer um minigame
+  diariaBase: 10, diariaPorDia: 5, diariaMax: 60,
+  noturnoInicio: 22, noturnoFim: 6, // das 22h às 6h, ganhos em dobro
+};
+
+/* RARIDADE: sorteada quando o cocô nasce. Raro troca a cor do tipo. */
+const RARIDADES = {
+  comum:   { nome: "Comum",   moedas: 5 },
+  dourado: { nome: "Dourado", moedas: 50,  coco: "coco-dourado" },
+  cosmico: { nome: "Cósmico", moedas: 100, coco: "coco-cosmico" },
+};
+const CHANCES = {             // [dourado, cósmico]
+  normal: { dourado: 0.05, cosmico: 0.01 },
+  maluca: { dourado: 0.15, cosmico: 0.03 },
 };
 
 /* TIPOS DE IDEIA: cada tipo tem um cocô de uma cor e um efeito.
@@ -40,7 +58,7 @@ const TIPOS = {
   maluca:   { nome: "Maluca",   coco: "coco-maluca",   raro: true },  // mais chance de cocô raro
   livre:    { nome: "Livre",    coco: "coco-comum" },                 // sem efeito
 };
-const VERSAO_ESQUEMA = 2;
+const VERSAO_ESQUEMA = 3; // 2: tipo das ideias · 3: moedas, raridade, sequência
 const CHAVE_SALVAR = "batideia-v1"; // mesma chave: a migração atualiza o que já está salvo
 
 /* Relógio do jogo. "deslocamento" permite ADIANTAR o tempo nos testes:
@@ -60,6 +78,9 @@ function estadoNovo(t) {
     descanso: { osso: 0, caca: 0, memoria: 0 }, // quando cada jogo fica pronto
     efeitosHumor: [],    // { valor, expira }: bônus/castigos de humor temporários
     ultimosTipos: [],    // tipos das últimas ideias comidas (pra saber se enjoou)
+    moedas: 0,
+    moedasTotal: 0,      // tudo que já ganhou (pra estatística)
+    sequencia: { atual: 0, maior: 0, ultimoDia: null }, // entrada diária
   };
 }
 
@@ -68,7 +89,13 @@ function estadoNovo(t) {
 function migrar(estado) {
   const tipoValido = tp => (TIPOS[tp] ? tp : "livre");
   for (const i of estado.ideias) i.tipo = tipoValido(i.tipo);
-  for (const l of estado.lembretes) l.tipo = tipoValido(l.tipo);
+  for (const l of estado.lembretes) {
+    l.tipo = tipoValido(l.tipo);
+    if (!RARIDADES[l.raridade]) l.raridade = "comum"; // cocôs antigos nascem comuns
+  }
+  if (typeof estado.moedas !== "number") estado.moedas = 0;
+  if (typeof estado.moedasTotal !== "number") estado.moedasTotal = estado.moedas;
+  if (!estado.sequencia) estado.sequencia = { atual: 0, maior: 0, ultimoDia: null };
   if (!Array.isArray(estado.efeitosHumor)) estado.efeitosHumor = [];
   if (!Array.isArray(estado.ultimosTipos)) estado.ultimosTipos = [];
   estado.versao = VERSAO_ESQUEMA;
@@ -125,15 +152,87 @@ function alimentar(estado, texto, t, tipo = "livre") {
    terminaram. Como tudo é baseado em timestamps, funciona mesmo que o
    app tenha ficado fechado: ao abrir, calculamos o que já terminou.
    Retorna quantos cocôs novos saíram. */
-function processarDigestao(estado, t) {
+function processarDigestao(estado, t, sorte = Math.random) {
   const prontas = estado.ideias.filter(i => i.fim <= t);
   estado.ideias = estado.ideias.filter(i => i.fim > t);
   for (const i of prontas) {
     // o cocô "nasceu" na hora em que a digestão terminou (não na hora que abrimos o app)
-    estado.lembretes.push({ id: i.id, texto: i.texto, tipo: i.tipo, criadoEm: i.fim });
+    estado.lembretes.push({
+      id: i.id, texto: i.texto, tipo: i.tipo, criadoEm: i.fim,
+      raridade: sortearRaridade(i.tipo, sorte),
+    });
   }
   estado.lembretes.sort((a, b) => a.criadoEm - b.criadoEm);
   return prontas.length;
+}
+
+/* Sorteio: um número de 0 a 1. Ex. (normal): abaixo de 0,01 = cósmico,
+   abaixo de 0,06 = dourado, o resto = comum. "sorte" pode ser trocada nos testes. */
+function sortearRaridade(tipo, sorte = Math.random) {
+  const c = tipo === "maluca" ? CHANCES.maluca : CHANCES.normal;
+  const n = sorte();
+  if (n < c.cosmico) return "cosmico";
+  if (n < c.cosmico + c.dourado) return "dourado";
+  return "comum";
+}
+
+function estaFedido(lembrete, t) { return t - lembrete.criadoEm > REGRAS.fedidoMs; }
+
+// Modo noturno: das 22h às 6h (hora do aparelho) todo ganho vale o dobro
+function ehNoturno(t) {
+  const h = new Date(t).getHours();
+  return h >= REGRAS.noturnoInicio || h < REGRAS.noturnoFim;
+}
+function multiplicadorNoturno(t) { return ehNoturno(t) ? 2 : 1; }
+
+// Moedas por limpar um cocô: raridade × tipo (Trabalho ×1,2) × noturno
+function moedasDoCoco(lembrete, t) {
+  const base = RARIDADES[lembrete.raridade || "comum"].moedas;
+  const tipo = (TIPOS[lembrete.tipo] || TIPOS.livre).moedas || 1;
+  return Math.round(base * tipo) * multiplicadorNoturno(t);
+}
+
+// Moedas por vencer: 10 a 30 conforme o desempenho (0 = no limite, 1 = perfeito)
+function moedasVitoria(desempenho, t) {
+  const d = Math.max(0, Math.min(1, desempenho));
+  return Math.round(REGRAS.vitoriaMin + (REGRAS.vitoriaMax - REGRAS.vitoriaMin) * d) * multiplicadorNoturno(t);
+}
+
+function ganharMoedas(estado, valor) {
+  estado.moedas += valor;
+  estado.moedasTotal += valor;
+  return valor;
+}
+
+// Limpa um cocô e paga por ele. Retorna as moedas ganhas (ou null se não achou).
+function limparCoco(estado, id, t) {
+  const l = estado.lembretes.find(x => x.id === id);
+  if (!l) return null;
+  estado.lembretes = estado.lembretes.filter(x => x.id !== id);
+  return ganharMoedas(estado, moedasDoCoco(l, t));
+}
+
+/* ENTRADA DIÁRIA: na primeira abertura de cada dia ganha 10 + 5 por dia
+   seguido (máx. 60). Pulou um dia, a sequência volta pra 1.
+   Retorna { ganho, dias } se pagou hoje, ou null se já tinha pago. */
+function diaDe(t) {
+  const d = new Date(t);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function diaAnterior(t) {
+  const d = new Date(t);
+  d.setDate(d.getDate() - 1); // funciona até na virada do mês e no horário de verão
+  return diaDe(d.getTime());
+}
+function entradaDiaria(estado, t) {
+  const seq = estado.sequencia;
+  const hoje = diaDe(t);
+  if (seq.ultimoDia === hoje) return null;
+  seq.atual = seq.ultimoDia === diaAnterior(t) ? seq.atual + 1 : 1;
+  seq.maior = Math.max(seq.maior, seq.atual);
+  seq.ultimoDia = hoje;
+  const base = Math.min(REGRAS.diariaMax, REGRAS.diariaBase + REGRAS.diariaPorDia * (seq.atual - 1));
+  return { ganho: ganharMoedas(estado, base * multiplicadorNoturno(t)), dias: seq.atual };
 }
 
 function limitar(v) { return Math.max(0, Math.min(100, Math.round(v))); }
@@ -142,8 +241,11 @@ function calcularFome(estado, t) {
   return limitar(((t - estado.ultimaRefeicao) / HORA) * REGRAS.fomePorHora);
 }
 
-function calcularLimpeza(estado) {
-  return limitar(100 - REGRAS.limpezaPorCoco * estado.lembretes.length);
+// Cada cocô suja 20; cocô fedido (mais de 48 h) suja 40
+function calcularLimpeza(estado, t = Infinity) {
+  const sujeira = estado.lembretes.reduce((soma, l) =>
+    soma + (t !== Infinity && estaFedido(l, t) ? REGRAS.fedidoLimpeza : REGRAS.limpezaPorCoco), 0);
+  return limitar(100 - sujeira);
 }
 
 function estaBravo(estado, t) {
@@ -154,8 +256,10 @@ function estaBravo(estado, t) {
 // Humor depende da fome e da limpeza. Bravo derruba o humor.
 function calcularHumor(estado, t) {
   const fome = calcularFome(estado, t);
-  const limpeza = calcularLimpeza(estado);
+  const limpeza = calcularLimpeza(estado, t);
   let humor = 100 - fome * 0.5 - (100 - limpeza) * 0.6;
+  // cocô fedido derruba o humor mais rápido
+  humor -= REGRAS.fedidoHumor * estado.lembretes.filter(l => estaFedido(l, t)).length;
   // soma os efeitos temporários ainda valendo (Estudo +15, enjoo -10...)
   for (const e of estado.efeitosHumor || []) if (e.expira > t) humor += e.valor;
   if (estaBravo(estado, t)) humor = Math.min(humor, 15);
@@ -194,7 +298,9 @@ function validarBackup(obj) {
 // Deixa a lógica disponível pros testes no Node
 if (typeof module !== "undefined") {
   module.exports = {
-    REGRAS, TIPOS, HORA, MINUTO, VERSAO_ESQUEMA, estadoNovo, migrar, contarPalavras, podeAlimentar, alimentar,
+    REGRAS, TIPOS, RARIDADES, HORA, MINUTO, VERSAO_ESQUEMA, estadoNovo, migrar,
+    sortearRaridade, estaFedido, ehNoturno, moedasDoCoco, moedasVitoria, limparCoco,
+    entradaDiaria, diaDe, contarPalavras, podeAlimentar, alimentar,
     processarDigestao, calcularFome, calcularLimpeza, calcularHumor, estaBravo,
     estaFedendo, aplicarBonus, formatarDuracao, validarBackup,
   };
@@ -231,8 +337,14 @@ const SPRITES = {
   bravo: sprite("bat-morcego-triste"), // não há sprite "bravo": usa o triste
   coco: sprite("coco-comum"), osso: sprite("osso"), quarto: "assets/cenario/quarto.svg",
 };
-// Cocô de um lembrete: a cor vem do tipo da ideia
-const spriteCoco = l => sprite((TIPOS[l.tipo] || TIPOS.livre).coco);
+/* Sprite do cocô: fedido (48 h+) > raro (dourado/cósmico) > cor do tipo.
+   Sem "t" (ex.: ideia na barriga) só olha o tipo. */
+function spriteCoco(l, t) {
+  if (t && estaFedido(l, t)) return sprite("coco-fedido");
+  const raro = RARIDADES[l.raridade] && RARIDADES[l.raridade].coco;
+  return sprite(raro || (TIPOS[l.tipo] || TIPOS.livre).coco);
+}
+const ICONE_MOEDA = `<img class="pix" src="${sprite("icone-moeda")}" alt="moedas">`;
 function img(src, alt = "") { return `<img class="pix" src="${src}" alt="${alt}" draggable="false">`; }
 
 // Ícones da navbar (paths do design original, em currentColor)
@@ -317,7 +429,7 @@ function iniciarApp() {
   /* ----- fala e expressão do morcego ----- */
   function humorAtual(t) {
     const hora = new Date(t).getHours();
-    const limpeza = calcularLimpeza(estado);
+    const limpeza = calcularLimpeza(estado, t);
     const fome = calcularFome(estado, t);
     if (Date.now() < comendoAte) return ["comendo", falaComendo];
     if (estaBravo(estado, t)) return ["bravo", "Limpa essa bagunça!!"];
@@ -333,7 +445,7 @@ function iniciarApp() {
   function desenharInicio(t) {
     $("b-fome").style.width = calcularFome(estado, t) + "%";
     $("b-humor").style.width = calcularHumor(estado, t) + "%";
-    $("b-limpeza").style.width = calcularLimpeza(estado) + "%";
+    $("b-limpeza").style.width = calcularLimpeza(estado, t) + "%";
 
     // barrigas: uma caixinha por vaga
     let html = "";
@@ -359,7 +471,7 @@ function iniciarApp() {
 
     // cocôs no chão: posição "aleatória" mas fixa pra cada lembrete
     const chao = $("cocos-chao");
-    const ids = estado.lembretes.map(l => l.id + estaFedendo(l, t)).join();
+    const ids = estado.lembretes.map(l => l.id + estaFedendo(l, t) + estaFedido(l, t)).join();
     if (chao.dataset.ids !== ids) {
       chao.dataset.ids = ids;
       chao.innerHTML = estado.lembretes.slice(0, 10).map((l, i) => {
@@ -367,7 +479,7 @@ function iniciarApp() {
         const x = 4 + ((h % 20) + i * 31) % 80;
         const y = 8 + ((h >> 4) + i * 23) % 55;
         return `<button class="coco-chao ${estaFedendo(l, t) ? "fedendo" : ""}" style="left:${x}%;top:${y}%"
-          aria-label="Lembrete: ${escapar(l.texto)}" data-ir="lembretes">${img(spriteCoco(l))}</button>`;
+          aria-label="Lembrete: ${escapar(l.texto)}" data-ir="lembretes">${img(spriteCoco(l, t))}</button>`;
       }).join("");
     }
     atualizarFormulario();
@@ -379,11 +491,17 @@ function iniciarApp() {
     const lista = $("lista-lembretes");
     // mais antigos (mais fedidos) primeiro
     lista.innerHTML = estado.lembretes.map(l => {
-      const fede = estaFedendo(l, t);
-      return `<li class="painel item ${fede ? "fedendo" : ""}">
-        <span class="ico-grande">${img(spriteCoco(l))}</span>
+      const fedido = estaFedido(l, t);
+      const fede = !fedido && estaFedendo(l, t);
+      const raro = l.raridade !== "comum";
+      const borda = fedido ? "fedido" : fede ? "fedendo" : raro ? `raro-${l.raridade}-borda` : "";
+      const estado2 = fedido ? ' · <span class="tag-fedido">FEDIDO</span>' : fede ? ' · <span class="tag-fedendo">fedendo</span>' : "";
+      return `<li class="painel item ${borda}">
+        <span class="ico-grande">${img(spriteCoco(l, t))}</span>
         <div class="meio"><p class="texto">${escapar(l.texto)}</p>
-          <p class="meta"><span class="tag-tipo tipo-${l.tipo}">${TIPOS[l.tipo].nome}</span> · solto há ${formatarDuracao(t - l.criadoEm)}${fede ? ' · <span class="tag-fedendo">fedendo</span>' : ""}</p></div>
+          <p class="meta"><span class="tag-tipo tipo-${l.tipo}">${TIPOS[l.tipo].nome}</span>${raro ? ` · <span class="tag-raro raro-${l.raridade}">${RARIDADES[l.raridade].nome}</span>` : ""}
+            · <span class="moeda-ganho">${ICONE_MOEDA}+${moedasDoCoco(l, t)}</span></p>
+          <p class="meta">solto há ${formatarDuracao(t - l.criadoEm)}${estado2}</p></div>
         <button class="btn ambar pequeno" data-limpar="${l.id}">LIMPAR</button></li>`;
     }).join("");
     $("vazio-lembretes").hidden = estado.lembretes.length > 0;
@@ -397,10 +515,11 @@ function iniciarApp() {
     const lembrete = estado.lembretes.find(l => l.id === id);
     if (!lembrete) return;
     confirmarDesfazer(); // se havia outro pendente, efetiva antes
-    estado.lembretes = estado.lembretes.filter(l => l.id !== id);
+    const t = agora();
+    const ganho = limparCoco(estado, id, t);
     salvar();
-    desfazer = { lembrete, timer: setTimeout(confirmarDesfazer, REGRAS.desfazerMs) };
-    $("toast-texto").textContent = "Cocô limpo!";
+    desfazer = { lembrete, ganho, timer: setTimeout(confirmarDesfazer, REGRAS.desfazerMs) };
+    $("toast-texto").innerHTML = `Limpo! <span class="moeda-ganho">${ICONE_MOEDA}+${ganho}</span>${ehNoturno(t) ? " (noite ×2)" : ""}`;
     $("toast").hidden = false;
     atualizar();
   }
@@ -414,6 +533,8 @@ function iniciarApp() {
     if (!desfazer) return;
     estado.lembretes.push(desfazer.lembrete);
     estado.lembretes.sort((a, b) => a.criadoEm - b.criadoEm);
+    estado.moedas -= desfazer.ganho;        // devolve as moedas do cocô
+    estado.moedasTotal -= desfazer.ganho;
     salvar();
     confirmarDesfazer();
     atualizar();
@@ -447,7 +568,11 @@ function iniciarApp() {
   /* ----- atualização geral (roda a cada segundo) ----- */
   function atualizar() {
     const t = agora();
-    if (processarDigestao(estado, t) > 0) salvar(); // saiu cocô novo!
+    if (processarDigestao(estado, t, sorteDoProximo()) > 0) salvar(); // saiu cocô novo!
+    verificarDiaria(t);
+    $("hud-moedas").textContent = estado.moedas;
+    $("hud-sequencia").textContent = estado.sequencia.atual;
+    $("hud-noturno").hidden = !ehNoturno(t);
     const n = estado.lembretes.length;
     $("badge").hidden = n === 0;
     $("badge").textContent = n;
@@ -456,6 +581,20 @@ function iniciarApp() {
     if (telaAtual === "jogos") desenharJogos(t);
   }
   setInterval(atualizar, 1000);
+
+  /* ----- entrada diária: popup na primeira abertura do dia ----- */
+  function verificarDiaria(t) {
+    const premio = entradaDiaria(estado, t);
+    if (!premio) return;
+    salvar();
+    $("diario-titulo").textContent = premio.dias === 1 ? "Bem-vindo de volta!" : `${premio.dias} dias seguidos!`;
+    $("diario-ganho").textContent = premio.ganho;
+    $("diario-dica").textContent = (ehNoturno(t) ? "Modo noturno: valeu em dobro! " : "") +
+      (premio.dias * REGRAS.diariaPorDia + REGRAS.diariaBase <= REGRAS.diariaMax
+        ? "Volte amanhã pra ganhar mais." : "Sequência no máximo!");
+    if (!$("diario").open) $("diario").showModal();
+  }
+  $("diario-ok").addEventListener("click", () => $("diario").close());
   // ao voltar pro app (ex.: estava em segundo plano), recalcula na hora
   document.addEventListener("visibilitychange", () => { if (!document.hidden) atualizar(); });
 
@@ -495,6 +634,17 @@ function iniciarApp() {
   }
   function hash(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; }
 
+  /* Para testes: forcarRaridade("dourado") faz o PRÓXIMO cocô nascer dourado
+     ("comum", "dourado" ou "cosmico"). Depois volta ao sorteio normal. */
+  let raridadeForcada = null;
+  const NUMERO_DA_SORTE = { cosmico: 0, dourado: 0.04, comum: 0.99 }; // cai na faixa certa do sorteio
+  function sorteDoProximo() {
+    if (!raridadeForcada) return Math.random;
+    // só o primeiro cocô usa a raridade forçada; os seguintes voltam ao sorteio
+    return () => { if (!raridadeForcada) return Math.random(); const n = NUMERO_DA_SORTE[raridadeForcada]; raridadeForcada = null; return n; };
+  }
+  window.forcarRaridade = r => { raridadeForcada = r in NUMERO_DA_SORTE ? r : null; return raridadeForcada; };
+
   // Para testes: adiantarRelogio(5) pula 5 horas no tempo do jogo
   window.adiantarRelogio = horas => { deslocamento += horas * HORA; atualizar(); return new Date(agora()).toLocaleString(); };
 
@@ -506,9 +656,9 @@ function iniciarApp() {
     $("jogo-nome").textContent = jogo.nome;
     $("jogo-info").textContent = "";
     $("jogo-area").innerHTML = "";
-    pararJogo = jogo.iniciar($("jogo-area"), $("jogo-info"), venceu => terminarJogo(jogo, venceu));
+    pararJogo = jogo.iniciar($("jogo-area"), $("jogo-info"), (venceu, desempenho) => terminarJogo(jogo, venceu, desempenho));
   }
-  function terminarJogo(jogo, venceu) {
+  function terminarJogo(jogo, venceu, desempenho = 0) {
     if (pararJogo) pararJogo();
     pararJogo = null;
     const t = agora();
@@ -516,7 +666,9 @@ function iniciarApp() {
     let msg = "Não foi dessa vez. Tente de novo em 20 min!";
     if (venceu) {
       const ganho = aplicarBonus(estado, t);
-      msg = ganho > 0 ? `Digestão adiantada em ${Math.round(ganho / MINUTO)} min!` : "Venceu! (Mas não tinha ideia digerindo.)";
+      const moedas = ganharMoedas(estado, moedasVitoria(desempenho, t));
+      msg = (ganho > 0 ? `Digestão adiantada em ${Math.round(ganho / MINUTO)} min!` : "Não tinha ideia digerindo.") +
+        `<br><span class="moeda-ganho">${ICONE_MOEDA}+${moedas}</span>${ehNoturno(t) ? " (noite ×2)" : ""}`;
     }
     salvar();
     $("jogo-area").innerHTML = `<div class="painel mensagem"><h2>${venceu ? "VITÓRIA!" : "FIM DE JOGO"}</h2>
@@ -573,7 +725,7 @@ function iniciarApp() {
       });
       ctx.drawImage(imgBat, Math.round(batX - 15), batY - 12, 30, 23);
       info.textContent = `${pegos}/${META} · ${Math.ceil((DURACAO - passado) / 1000)}s`;
-      if (pegos >= META) return fim(true);
+      if (pegos >= META) return fim(true, 1 - passado / DURACAO); // mais rápido = mais moedas
       if (passado >= DURACAO) return fim(false);
       requestAnimationFrame(quadro);
     }
@@ -598,7 +750,7 @@ function iniciarApp() {
       b.addEventListener("pointerdown", () => {
         b.remove(); pegos++;
         info.textContent = `${pegos}/${META}`;
-        if (pegos >= META) fim(true);
+        if (pegos >= META) fim(true, 1 - (Date.now() - inicio) / DURACAO);
       });
       area.appendChild(b);
       setTimeout(() => b.remove(), 1200);
@@ -613,7 +765,7 @@ function iniciarApp() {
     area.innerHTML = `<div class="memoria">${cores.map((c, i) =>
       `<button class="luz" data-luz="${i}" style="background:${c}" aria-label="Luz ${i + 1}"></button>`).join("")}</div>`;
     const luzes = [...area.querySelectorAll(".luz")];
-    let sequencia = [], posicao = 0, mostrando = true, ativo = true;
+    let sequencia = [], posicao = 0, mostrando = true, ativo = true, tempoResposta = 0, inicioVez = 0;
     const timers = [];
 
     function acender(i, ms = 400) {
@@ -625,7 +777,7 @@ function iniciarApp() {
       posicao = 0; mostrando = true;
       info.textContent = `Rodada ${sequencia.length}/${RODADAS} · observe`;
       sequencia.forEach((i, n) => timers.push(setTimeout(() => acender(i), 700 + n * 650)));
-      timers.push(setTimeout(() => { mostrando = false; info.textContent = `Rodada ${sequencia.length}/${RODADAS} · sua vez`; },
+      timers.push(setTimeout(() => { mostrando = false; inicioVez = Date.now(); info.textContent = `Rodada ${sequencia.length}/${RODADAS} · sua vez`; },
         700 + sequencia.length * 650));
     }
     area.addEventListener("pointerdown", e => {
@@ -636,7 +788,13 @@ function iniciarApp() {
       if (i !== sequencia[posicao]) { ativo = false; return fim(false); }
       posicao++;
       if (posicao === sequencia.length) {
-        if (sequencia.length >= RODADAS) { ativo = false; return fim(true); }
+        tempoResposta += Date.now() - inicioVez;
+        // desempenho: rapidez pra responder (até ~0,6 s por luz = perfeito, 2 s por luz = mínimo)
+        if (sequencia.length >= RODADAS) {
+          ativo = false;
+          const porLuz = tempoResposta / 15; // 1+2+3+4+5 = 15 luzes no total
+          return fim(true, (2000 - porLuz) / 1400);
+        }
         mostrando = true;
         timers.push(setTimeout(novaRodada, 600));
       }
@@ -657,8 +815,12 @@ function iniciarApp() {
     alimentar(estado, "estudar capítulo 3 de cálculo", t - 20 * MINUTO, "estudo");
     estado.lembretes = [
       { id: "d1", texto: "comprar ração do gato", tipo: "livre", criadoEm: t - 30 * HORA },
-      { id: "d2", texto: "app que traduz miado", tipo: "maluca", criadoEm: t - 3 * HORA },
+      { id: "d2", texto: "app que traduz miado", tipo: "maluca", raridade: "dourado", criadoEm: t - 3 * HORA },
+      { id: "d3", texto: "renovar passaporte", tipo: "trabalho", raridade: "comum", criadoEm: t - 50 * HORA },
     ];
+    estado.lembretes[0].raridade = "comum";
+    estado.moedas = estado.moedasTotal = 135;
+    estado.sequencia = { atual: 3, maior: 3, ultimoDia: diaDe(t) };
     estado.descanso.memoria = t + 12 * MINUTO;
     if (location.hash) irPara(location.hash.slice(1));
   }

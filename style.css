@@ -145,7 +145,7 @@ button { cursor: pointer; }
 .btn-icone .ico svg { width: 24px; height: 24px; }
 
 .centro {
-  position: absolute; left: 0; right: 0; top: 42%;
+  position: absolute; left: 0; right: 0; top: calc(42% + 34px);
   transform: translateY(-50%);
   display: flex; flex-direction: column; align-items: center; gap: 10px;
 }
@@ -271,3 +271,22 @@ button { cursor: pointer; }
 .dialogo { border: 0; color: var(--texto); padding: 20px; width: min(340px, 90vw); }
 .dialogo::backdrop { background: rgba(10, 6, 24, .7); }
 .dialogo h2 { margin: 0; color: var(--ambar-claro); }
+
+/* ---------- Etapa 2: HUD de moedas, raridade, entrada diária ---------- */
+.hud { display: flex; gap: 6px; min-height: 32px; }
+.pilula { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; font-size: 15px; }
+.pilula img { width: 18px; height: 18px; }
+.pilula.noturno { color: var(--ambar-claro); font-weight: 700; }
+.moeda-ganho { color: var(--ambar-claro); font-weight: 700; white-space: nowrap; }
+.moeda-ganho img { width: 13px; height: 13px; vertical-align: -2px; margin-right: 2px; }
+.tag-raro { font-weight: 700; }
+.raro-dourado { color: #FFD27A; } .raro-cosmico { color: #B49BFA; }
+.tag-fedido { color: #C9E06B; font-weight: 700; }
+.item.fedido { box-shadow: inset 0 0 0 3px #8FA33A; }
+.item.raro-dourado-borda { box-shadow: inset 0 0 0 3px #FFD27A; }
+.item.raro-cosmico-borda { box-shadow: inset 0 0 0 3px #B49BFA; }
+.centralizado { text-align: center; }
+.centralizado h2 { margin: 6px 0 4px; }
+.dialogo .grande { width: 56px; height: 63px; }
+.dialogo .ganho { font-size: 28px; font-weight: 700; color: var(--ambar-claro); margin: 6px 0; }
+.dialogo .ganho img { width: 26px; height: 26px; vertical-align: -4px; }
