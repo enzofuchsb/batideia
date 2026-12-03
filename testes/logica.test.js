@@ -270,4 +270,84 @@ teste("migração preenche moedas, raridade e sequência sem perder nada", () =>
   assert.strictEqual(m.sequencia.atual, 0);
 });
 
+/* ---------- Etapa 3: loja e quarto ---------- */
+const comMoedas = (n, digeridas = 0) => { const e = L.estadoNovo(T0); e.moedas = n; e.totalDigeridas = digeridas; return e; };
+
+teste("fases pelo total de ideias digeridas", () => {
+  assert.strictEqual(L.faseAtual(comMoedas(0, 0)).id, "filhote");
+  assert.strictEqual(L.faseAtual(comMoedas(0, 4)).id, "filhote");
+  assert.strictEqual(L.faseAtual(comMoedas(0, 5)).id, "morcego");
+  assert.strictEqual(L.faseAtual(comMoedas(0, 25)).id, "vampiro");
+  assert.strictEqual(L.faseAtual(comMoedas(0, 75)).id, "lenda");
+});
+
+teste("digerir conta no total", () => {
+  const e = L.estadoNovo(T0);
+  L.alimentar(e, "a", T0); L.alimentar(e, "b", T0);
+  L.processarDigestao(e, T0 + HORA);
+  assert.strictEqual(e.totalDigeridas, 2);
+});
+
+teste("comprar: desconta, bloqueia por fase, sem dinheiro e repetido", () => {
+  const e = comMoedas(100);
+  assert.strictEqual(L.comprar(e, "vela"), "ok");
+  assert.strictEqual(e.moedas, 80);
+  assert.deepStrictEqual(e.itensComprados, ["vela"]);
+  assert.strictEqual(L.comprar(e, "vela"), "ja-tem");
+  assert.strictEqual(L.comprar(e, "quadro"), "fase", "quadro é da fase Morcego");
+  assert.strictEqual(e.moedas, 80, "não cobrou o bloqueado");
+  e.moedas = 10;
+  assert.strictEqual(L.comprar(e, "planta"), "moedas");
+  e.totalDigeridas = 5;
+  e.moedas = 60;
+  assert.strictEqual(L.comprar(e, "quadro"), "ok", "liberou na fase Morcego");
+});
+
+teste("remédio é consumível: dá pra comprar vários", () => {
+  const e = comMoedas(90);
+  L.comprar(e, "remedio"); L.comprar(e, "remedio");
+  assert.strictEqual(e.remedios, 2);
+  assert.strictEqual(e.moedas, 30);
+  assert.deepStrictEqual(e.itensComprados, [], "não vira decoração");
+});
+
+teste("colocar: um item por slot, no lugar certo, trocável", () => {
+  const e = comMoedas(500, 30);
+  ["vela", "planta", "quadro", "poleiro", "bola-disco"].forEach(id => L.comprar(e, id));
+  assert.ok(L.colocar(e, "vela", "chao1"));
+  assert.ok(!L.colocar(e, "vela", "parede"), "vela não vai na parede");
+  assert.ok(!L.colocar(e, "abajur", "chao2"), "não comprou o abajur");
+  assert.ok(L.colocar(e, "planta", "chao1"), "troca a vela pela planta");
+  assert.strictEqual(e.itensNoQuarto.chao1, "planta");
+  assert.ok(L.colocar(e, "planta", "chao2"), "mudar de chão");
+  assert.strictEqual(e.itensNoQuarto.chao1, null, "saiu do chão 1");
+  assert.ok(L.colocar(e, "poleiro", "teto"));
+  assert.ok(L.colocar(e, "bola-disco", "teto"));
+  assert.strictEqual(e.itensNoQuarto.teto, "bola-disco");
+  assert.deepStrictEqual(L.slotsDoItem("sofa-caixao"), ["chao1", "chao2"]);
+  L.retirar(e, "teto");
+  assert.strictEqual(e.itensNoQuarto.teto, null);
+});
+
+teste("todo item tem sprite e posição de slot", () => {
+  for (const id of Object.keys(L.ITENS)) assert.ok(L.TAMANHO_ITEM[id], "tamanho de " + id);
+  for (const slot of Object.keys(L.SLOTS)) assert.ok(L.POSICAO_SLOT[slot], "posição de " + slot);
+});
+
+teste("migração para v4 cria loja vazia e conta os cocôs já existentes", () => {
+  const v3 = {
+    versao: 3, ideias: [], efeitosHumor: [], ultimosTipos: [], moedas: 40, moedasTotal: 90,
+    sequencia: { atual: 2, maior: 4, ultimoDia: "2026-01-01" },
+    lembretes: [{ id: "a", texto: "x", tipo: "livre", raridade: "comum", criadoEm: T0 }],
+    ultimaRefeicao: T0, descanso: { osso: 0, caca: 0, memoria: 0 },
+  };
+  const m = L.migrar(v3);
+  assert.strictEqual(m.moedas, 40);
+  assert.strictEqual(m.sequencia.maior, 4);
+  assert.strictEqual(m.totalDigeridas, 1);
+  assert.deepStrictEqual(m.itensComprados, []);
+  assert.deepStrictEqual(m.itensNoQuarto, { parede: null, teto: null, chao1: null, chao2: null });
+  assert.strictEqual(m.remedios, 0);
+});
+
 console.log(`\n${ok} testes passaram`);

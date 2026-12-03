@@ -23,6 +23,7 @@
   <section id="tela-inicio" class="tela ativa" aria-label="Início">
     <div class="quarto">
       <div id="quarto-fundo" class="quarto-fundo" aria-hidden="true"></div>
+      <div id="itens-quarto" class="itens-quarto" aria-hidden="true"></div>
       <div id="cocos-chao" class="cocos-chao"></div>
       <div class="topo">
         <!-- HUD: moedas, sequência de dias e lua do modo noturno -->
@@ -81,9 +82,15 @@
 
   <!-- ===== TELA 4: LOJA (conteúdo chega na etapa da loja) ===== -->
   <section id="tela-loja" class="tela" aria-label="Loja">
-    <h1 class="titulo">Loja</h1>
-    <p class="sub">Itens pra decorar o quarto do morcego.</p>
-    <p class="vazio">Em breve.</p>
+    <div class="cabecalho-loja">
+      <h1 class="titulo">Loja</h1>
+      <span class="painel pilula"><img class="pix" src="assets/sprites/icone-moeda.svg" alt="Moedas"><b id="loja-moedas">0</b></span>
+    </div>
+    <p class="sub">Decore o quarto. Fase atual: <b id="loja-fase">Filhote</b></p>
+    <h2 class="subtitulo">Seu quarto</h2>
+    <ul id="loja-slots" class="slots"></ul>
+    <h2 class="subtitulo">Itens</h2>
+    <ul id="loja-itens" class="grade-loja"></ul>
   </section>
 
   <!-- ===== TELA 5: COLEÇÃO (conteúdo chega na etapa da coleção) ===== -->
@@ -120,6 +127,14 @@
 </div>
 
 <!-- Configurações -->
+<!-- Escolher em qual chão colocar um item -->
+<dialog id="escolher-slot" class="painel dialogo centralizado">
+  <h2 id="escolher-titulo">Onde colocar?</h2>
+  <p class="sub">Se já tiver algo lá, ele volta pra loja guardado.</p>
+  <div id="escolher-opcoes" class="opcoes-slot"></div>
+  <button id="escolher-cancelar" class="btn largo">CANCELAR</button>
+</dialog>
+
 <!-- Entrada diária -->
 <dialog id="diario" class="painel dialogo centralizado">
   <img class="pix grande" src="assets/sprites/icone-sequencia.svg" alt="">

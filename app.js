@@ -45,6 +45,51 @@ const RARIDADES = {
   dourado: { nome: "Dourado", moedas: 50,  coco: "coco-dourado" },
   cosmico: { nome: "Cósmico", moedas: 100, coco: "coco-cosmico" },
 };
+/* FASES do morcego, pelo total de ideias digeridas.
+   (a evolução com comemoração entra na etapa 5; aqui só liberam itens da loja) */
+const FASES = [
+  { id: "filhote",  nome: "Filhote",  min: 0 },
+  { id: "morcego",  nome: "Morcego",  min: 5 },
+  { id: "vampiro",  nome: "Vampiro",  min: 25 },
+  { id: "lenda",    nome: "Lenda",    min: 75 },
+];
+
+/* SLOTS do quarto: cada um aceita um item de um "lugar" (parede, teto ou chão) */
+const SLOTS = {
+  parede: { nome: "Parede", lugar: "parede" },
+  teto:   { nome: "Teto",   lugar: "teto" },
+  chao1:  { nome: "Chão 1", lugar: "chao" },
+  chao2:  { nome: "Chão 2", lugar: "chao" },
+};
+
+/* ITENS da loja. lugar = onde pode ficar; consumivel = gasta ao usar. */
+const ITENS = {
+  vela:          { nome: "Vela",          preco: 20,  fase: "filhote", lugar: "chao" },
+  planta:        { nome: "Planta",        preco: 30,  fase: "filhote", lugar: "chao" },
+  abajur:        { nome: "Abajur",        preco: 40,  fase: "filhote", lugar: "chao" },
+  quadro:        { nome: "Quadro",        preco: 60,  fase: "morcego", lugar: "parede" },
+  poleiro:       { nome: "Poleiro",       preco: 80,  fase: "morcego", lugar: "teto" },
+  "bola-disco":  { nome: "Bola de disco", preco: 100, fase: "vampiro", lugar: "teto" },
+  "sofa-caixao": { nome: "Sofá-caixão",   preco: 150, fase: "vampiro", lugar: "chao" },
+  trofeu:        { nome: "Troféu",        preco: 200, fase: "lenda",   lugar: "chao" },
+  remedio:       { nome: "Remédio",       preco: 30,  fase: "filhote", consumivel: true },
+};
+
+/* Tamanho de cada sprite de item (o viewBox do SVG), pra desenhar na escala do quarto */
+const TAMANHO_ITEM = {
+  vela: [7, 8], planta: [11, 10], abajur: [10, 8], quadro: [12, 10], poleiro: [14, 6],
+  "bola-disco": [10, 12], "sofa-caixao": [14, 8], trofeu: [10, 10], remedio: [7, 6],
+};
+/* Onde cada slot fica no cenário, em pixels do quarto.svg (65 × 112):
+   cx = centro horizontal; chão: "base" = linha onde o item pisa;
+   parede/teto: "topo" = onde o item começa (o teto pendura num fio). */
+const POSICAO_SLOT = {
+  parede: { cx: 6.5,  topo: 54 },   // parede da esquerda, abaixo da janela
+  teto:   { cx: 57.5, topo: 45, fio: 41 }, // pendurado à direita, abaixo do quadro do fundo
+  chao1:  { cx: 7,    base: 91 },   // chão, canto esquerdo
+  chao2:  { cx: 58,   base: 91 },   // chão, canto direito
+};
+
 const CHANCES = {             // [dourado, cósmico]
   normal: { dourado: 0.05, cosmico: 0.01 },
   maluca: { dourado: 0.15, cosmico: 0.03 },
@@ -58,7 +103,7 @@ const TIPOS = {
   maluca:   { nome: "Maluca",   coco: "coco-maluca",   raro: true },  // mais chance de cocô raro
   livre:    { nome: "Livre",    coco: "coco-comum" },                 // sem efeito
 };
-const VERSAO_ESQUEMA = 3; // 2: tipo das ideias · 3: moedas, raridade, sequência
+const VERSAO_ESQUEMA = 4; // 2: tipo das ideias · 3: moedas, raridade, sequência · 4: loja e quarto
 const CHAVE_SALVAR = "batideia-v1"; // mesma chave: a migração atualiza o que já está salvo
 
 /* Relógio do jogo. "deslocamento" permite ADIANTAR o tempo nos testes:
@@ -81,6 +126,10 @@ function estadoNovo(t) {
     moedas: 0,
     moedasTotal: 0,      // tudo que já ganhou (pra estatística)
     sequencia: { atual: 0, maior: 0, ultimoDia: null }, // entrada diária
+    totalDigeridas: 0,   // quantas ideias já viraram cocô (define a fase)
+    itensComprados: [],  // ids dos itens decorativos que já são seus
+    itensNoQuarto: { parede: null, teto: null, chao1: null, chao2: null },
+    remedios: 0,         // remédios guardados (consumível)
   };
 }
 
@@ -96,6 +145,11 @@ function migrar(estado) {
   if (typeof estado.moedas !== "number") estado.moedas = 0;
   if (typeof estado.moedasTotal !== "number") estado.moedasTotal = estado.moedas;
   if (!estado.sequencia) estado.sequencia = { atual: 0, maior: 0, ultimoDia: null };
+  // antes da v4 não se contava o total: começa pelos cocôs que ainda estão no chão
+  if (typeof estado.totalDigeridas !== "number") estado.totalDigeridas = estado.lembretes.length;
+  if (!Array.isArray(estado.itensComprados)) estado.itensComprados = [];
+  estado.itensNoQuarto = Object.assign({ parede: null, teto: null, chao1: null, chao2: null }, estado.itensNoQuarto);
+  if (typeof estado.remedios !== "number") estado.remedios = 0;
   if (!Array.isArray(estado.efeitosHumor)) estado.efeitosHumor = [];
   if (!Array.isArray(estado.ultimosTipos)) estado.ultimosTipos = [];
   estado.versao = VERSAO_ESQUEMA;
@@ -163,6 +217,7 @@ function processarDigestao(estado, t, sorte = Math.random) {
     });
   }
   estado.lembretes.sort((a, b) => a.criadoEm - b.criadoEm);
+  estado.totalDigeridas = (estado.totalDigeridas || 0) + prontas.length;
   return prontas.length;
 }
 
@@ -235,6 +290,50 @@ function entradaDiaria(estado, t) {
   return { ganho: ganharMoedas(estado, base * multiplicadorNoturno(t)), dias: seq.atual };
 }
 
+/* ---------- Loja e quarto ---------- */
+
+// Fase atual: a última cujo mínimo já foi alcançado
+function faseAtual(estado) {
+  return FASES.filter(f => (estado.totalDigeridas || 0) >= f.min).pop();
+}
+function itemLiberado(estado, id) {
+  const indice = fid => FASES.findIndex(f => f.id === fid);
+  return indice(ITENS[id].fase) <= indice(faseAtual(estado).id);
+}
+
+/* Compra um item. Retorna "ok" ou o motivo de não dar:
+   "fase" (bloqueado), "moedas" (não tem dinheiro), "ja-tem" (decoração repetida). */
+function comprar(estado, id) {
+  const item = ITENS[id];
+  if (!item) return "item";
+  if (!itemLiberado(estado, id)) return "fase";
+  if (!item.consumivel && estado.itensComprados.includes(id)) return "ja-tem";
+  if (estado.moedas < item.preco) return "moedas";
+  estado.moedas -= item.preco;
+  if (item.consumivel) estado.remedios += 1;
+  else estado.itensComprados.push(id);
+  return "ok";
+}
+
+// Slots onde um item pode ficar (ex.: vela -> chao1 e chao2)
+function slotsDoItem(id) {
+  return Object.keys(SLOTS).filter(sl => SLOTS[sl].lugar === ITENS[id].lugar);
+}
+function slotDoItem(estado, id) {
+  return Object.keys(estado.itensNoQuarto).find(sl => estado.itensNoQuarto[sl] === id) || null;
+}
+
+/* Coloca um item comprado num slot. Se o item já estava em outro slot,
+   ele muda de lugar; se o slot tinha outro item, esse volta pro "guardado". */
+function colocar(estado, id, slot) {
+  if (!estado.itensComprados.includes(id) || !slotsDoItem(id).includes(slot)) return false;
+  const antigo = slotDoItem(estado, id);
+  if (antigo) estado.itensNoQuarto[antigo] = null;
+  estado.itensNoQuarto[slot] = id;
+  return true;
+}
+function retirar(estado, slot) { estado.itensNoQuarto[slot] = null; }
+
 function limitar(v) { return Math.max(0, Math.min(100, Math.round(v))); }
 
 function calcularFome(estado, t) {
@@ -298,9 +397,10 @@ function validarBackup(obj) {
 // Deixa a lógica disponível pros testes no Node
 if (typeof module !== "undefined") {
   module.exports = {
-    REGRAS, TIPOS, RARIDADES, HORA, MINUTO, VERSAO_ESQUEMA, estadoNovo, migrar,
+    REGRAS, TIPOS, RARIDADES, POSICAO_SLOT, TAMANHO_ITEM, HORA, MINUTO, VERSAO_ESQUEMA, estadoNovo, migrar,
     sortearRaridade, estaFedido, ehNoturno, moedasDoCoco, moedasVitoria, limparCoco,
-    entradaDiaria, diaDe, contarPalavras, podeAlimentar, alimentar,
+    entradaDiaria, diaDe, FASES, ITENS, SLOTS, faseAtual, itemLiberado, comprar, colocar,
+    retirar, slotsDoItem, slotDoItem, contarPalavras, podeAlimentar, alimentar,
     processarDigestao, calcularFome, calcularLimpeza, calcularHumor, estaBravo,
     estaFedendo, aplicarBonus, formatarDuracao, validarBackup,
   };
@@ -469,6 +569,8 @@ function iniciarApp() {
     }
     $("fala").textContent = fala;
 
+    desenharItensQuarto();
+
     // cocôs no chão: posição "aleatória" mas fixa pra cada lembrete
     const chao = $("cocos-chao");
     const ids = estado.lembretes.map(l => l.id + estaFedendo(l, t) + estaFedido(l, t)).join();
@@ -484,6 +586,26 @@ function iniciarApp() {
     }
     atualizarFormulario();
   }
+  /* Itens comprados desenhados sobre o cenário (atrás do morcego).
+     Converte a posição do slot (em pixels do quarto.svg) pra CSS com a unidade --u. */
+  function desenharItensQuarto() {
+    const camada = $("itens-quarto");
+    const chave = JSON.stringify(estado.itensNoQuarto);
+    if (camada.dataset.chave === chave) return; // nada mudou
+    camada.dataset.chave = chave;
+    camada.innerHTML = Object.entries(estado.itensNoQuarto).filter(([, id]) => id).map(([slot, id]) => {
+      const [w, h] = TAMANHO_ITEM[id];
+      const pos = POSICAO_SLOT[slot];
+      const fundo = pos.base !== undefined ? pos.base : pos.topo + h; // y da parte de baixo do item
+      const u = v => `calc(var(--u) * ${v})`;
+      let html = `<img class="item-quarto" src="${sprite("item-" + id)}" alt=""
+        style="left:${u(pos.cx - w / 2)};bottom:${u(112 - fundo)};width:${u(w)}">`;
+      if (pos.fio !== undefined) // fiozinho do teto
+        html += `<span class="fio" style="left:${u(pos.cx - 0.5)};bottom:${u(112 - pos.topo)};width:${u(1)};height:${u(pos.topo - pos.fio)}"></span>`;
+      return html;
+    }).join("");
+  }
+
   $("cocos-chao").addEventListener("click", e => { if (e.target.closest(".coco-chao")) irPara("lembretes"); });
 
   /* ----- tela Lembretes ----- */
@@ -519,6 +641,8 @@ function iniciarApp() {
     const ganho = limparCoco(estado, id, t);
     salvar();
     desfazer = { lembrete, ganho, timer: setTimeout(confirmarDesfazer, REGRAS.desfazerMs) };
+    clearTimeout(mostrarAviso.timer);
+    $("toast-desfazer").hidden = false;
     $("toast-texto").innerHTML = `Limpo! <span class="moeda-ganho">${ICONE_MOEDA}+${ganho}</span>${ehNoturno(t) ? " (noite ×2)" : ""}`;
     $("toast").hidden = false;
     atualizar();
@@ -565,6 +689,106 @@ function iniciarApp() {
     abrirJogo(jogo);
   });
 
+  /* ----- tela Loja ----- */
+  function desenharLoja() {
+    const fase = faseAtual(estado);
+    $("loja-moedas").textContent = estado.moedas;
+    $("loja-fase").textContent = fase.nome;
+
+    // os 4 slots do quarto, com o que está em cada um
+    $("loja-slots").innerHTML = Object.entries(SLOTS).map(([slot, info]) => {
+      const id = estado.itensNoQuarto[slot];
+      return `<li class="painel slot"><span class="nome-slot">${info.nome}</span>
+        <span class="caixa">${id ? img(sprite("item-" + id), ITENS[id].nome) : '<span class="vazio-slot">vazio</span>'}</span>
+        ${id ? `<button data-retirar="${slot}">retirar</button>` : ""}</li>`;
+    }).join("");
+
+    // grade de itens
+    $("loja-itens").innerHTML = Object.entries(ITENS).map(([id, item]) => {
+      const liberado = itemLiberado(estado, id);
+      const temDecoracao = estado.itensComprados.includes(id);
+      const ondeEsta = slotDoItem(estado, id);
+      const preco = `<span class="preco">${ICONE_MOEDA}${item.preco}</span>`;
+      let info, botao;
+      if (!liberado) {
+        const faseItem = FASES.find(f => f.id === item.fase);
+        info = `Fase ${faseItem.nome}`;
+        botao = `<button class="btn" disabled>${preco}</button>`;
+      } else if (item.consumivel) {
+        info = `Você tem ${estado.remedios} · cura doença`;
+        botao = `<button class="btn ambar" data-comprar="${id}" ${estado.moedas < item.preco ? "disabled" : ""}>COMPRAR ${preco}</button>`;
+      } else if (!temDecoracao) {
+        info = `Vai no ${item.lugar === "chao" ? "chão" : item.lugar}`;
+        botao = `<button class="btn ambar" data-comprar="${id}" ${estado.moedas < item.preco ? "disabled" : ""}>COMPRAR ${preco}</button>`;
+      } else if (ondeEsta) {
+        info = `No quarto: ${SLOTS[ondeEsta].nome}`;
+        botao = `<button class="btn" data-retirar="${ondeEsta}">RETIRAR</button>`;
+      } else {
+        info = "Guardado";
+        botao = `<button class="btn roxo" data-colocar="${id}">COLOCAR</button>`;
+      }
+      return `<li class="painel card-item ${liberado ? "" : "bloqueado"}">
+        <span class="vitrine">${img(sprite("item-" + id), item.nome)}
+          ${liberado ? "" : `<img class="pix cadeado" src="${sprite("icone-cadeado")}" alt="Bloqueado">`}</span>
+        <p class="nome">${item.nome}</p><p class="info">${info}</p>${botao}</li>`;
+    }).join("");
+  }
+
+  // um único "ouvinte" pra todos os botões da loja
+  $("tela-loja").addEventListener("click", e => {
+    const b = e.target.closest("button");
+    if (!b || b.disabled) return;
+    if (b.dataset.comprar) {
+      const id = b.dataset.comprar;
+      const resultado = comprar(estado, id);
+      if (resultado === "ok") {
+        salvar();
+        mostrarAviso(ITENS[id].consumivel ? "Remédio guardado!" : `${ITENS[id].nome} comprado!`);
+        // decoração nova: já oferece pra colocar
+        if (!ITENS[id].consumivel) pedirSlot(id);
+      }
+    } else if (b.dataset.colocar) {
+      pedirSlot(b.dataset.colocar);
+    } else if (b.dataset.retirar) {
+      retirar(estado, b.dataset.retirar);
+      salvar();
+    }
+    atualizar();
+  });
+
+  /* COLOCAR: parede e teto só têm um slot (troca direto).
+     Itens de chão perguntam: Chão 1 ou Chão 2? */
+  function pedirSlot(id) {
+    const opcoes = slotsDoItem(id);
+    if (opcoes.length === 1) { colocar(estado, id, opcoes[0]); salvar(); atualizar(); return; }
+    $("escolher-titulo").textContent = `Onde colocar ${ITENS[id].nome.toLowerCase()}?`;
+    $("escolher-opcoes").innerHTML = opcoes.map(slot => {
+      const atual = estado.itensNoQuarto[slot];
+      return `<button class="btn roxo" data-slot="${slot}">${SLOTS[slot].nome}
+        <small>${atual ? (atual === id ? "já está aqui" : "troca: " + ITENS[atual].nome) : "vazio"}</small></button>`;
+    }).join("");
+    $("escolher-opcoes").onclick = e => {
+      const b = e.target.closest("[data-slot]");
+      if (!b) return;
+      colocar(estado, id, b.dataset.slot);
+      salvar();
+      $("escolher-slot").close();
+      atualizar();
+    };
+    $("escolher-slot").showModal();
+  }
+  $("escolher-cancelar").addEventListener("click", () => $("escolher-slot").close());
+
+  // aviso rápido (reaproveita o toast, sem botão de desfazer)
+  function mostrarAviso(texto) {
+    confirmarDesfazer();
+    $("toast-texto").textContent = texto;
+    $("toast-desfazer").hidden = true;
+    $("toast").hidden = false;
+    clearTimeout(mostrarAviso.timer);
+    mostrarAviso.timer = setTimeout(() => { $("toast").hidden = true; $("toast-desfazer").hidden = false; }, 2500);
+  }
+
   /* ----- atualização geral (roda a cada segundo) ----- */
   function atualizar() {
     const t = agora();
@@ -579,6 +803,7 @@ function iniciarApp() {
     if (telaAtual === "inicio") desenharInicio(t);
     if (telaAtual === "lembretes") desenharLembretes(t);
     if (telaAtual === "jogos") desenharJogos(t);
+    if (telaAtual === "loja") desenharLoja();
   }
   setInterval(atualizar, 1000);
 
@@ -820,6 +1045,9 @@ function iniciarApp() {
     ];
     estado.lembretes[0].raridade = "comum";
     estado.moedas = estado.moedasTotal = 135;
+    estado.totalDigeridas = 26; // fase Vampiro: libera quase tudo na loja
+    estado.itensComprados = ["planta", "quadro", "bola-disco", "sofa-caixao", "vela"];
+    estado.itensNoQuarto = { parede: "quadro", teto: "bola-disco", chao1: "planta", chao2: "sofa-caixao" };
     estado.sequencia = { atual: 3, maior: 3, ultimoDia: diaDe(t) };
     estado.descanso.memoria = t + 12 * MINUTO;
     if (location.hash) irPara(location.hash.slice(1));

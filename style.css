@@ -290,3 +290,39 @@ button { cursor: pointer; }
 .dialogo .grande { width: 56px; height: 63px; }
 .dialogo .ganho { font-size: 28px; font-weight: 700; color: var(--ambar-claro); margin: 6px 0; }
 .dialogo .ganho img { width: 26px; height: 26px; vertical-align: -4px; }
+
+/* ---------- Etapa 3: loja e itens no quarto ---------- */
+.cabecalho-loja { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.subtitulo { margin: 4px 0 8px; font-size: 16px; color: var(--texto2); letter-spacing: .5px; }
+.slots { list-style: none; margin: 0 0 16px; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.slot { padding: 8px 4px; display: flex; flex-direction: column; align-items: center; gap: 4px; min-height: 92px; }
+.slot .nome-slot { font-size: 11px; color: var(--texto2); }
+.slot .caixa { width: 40px; height: 34px; display: flex; align-items: center; justify-content: center; }
+.slot .caixa img { max-width: 100%; max-height: 100%; }
+.slot .vazio-slot { font-size: 12px; color: #6E6696; }
+.slot button { min-height: 28px; font-size: 11px; padding: 0 6px; border: 0; background: none; color: var(--roxo); text-decoration: underline; }
+
+.grade-loja { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.card-item { padding: 12px 10px; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
+.card-item .vitrine { width: 100%; height: 64px; background: var(--trilho); display: flex; align-items: center; justify-content: center; position: relative; }
+.card-item .vitrine img { height: 48px; width: auto; max-width: 80%; }
+.card-item.bloqueado .vitrine img:not(.cadeado) { filter: brightness(0); opacity: .5; }
+.card-item .cadeado { position: absolute; width: 24px; height: 21px; }
+.card-item .nome { margin: 0; font-size: 15px; font-weight: 600; }
+.card-item .info { margin: 0; font-size: 12px; color: var(--texto2); min-height: 15px; }
+.card-item .btn { width: 100%; font-size: 13px; padding: 0 6px; }
+.card-item .preco img { width: 14px; height: 14px; vertical-align: -2px; margin-right: 3px; }
+.opcoes-slot { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.opcoes-slot .btn { flex-direction: column; min-height: 64px; gap: 2px; }
+.opcoes-slot small { font-size: 11px; font-weight: 500; opacity: .8; }
+
+/* Itens no quarto. Unidade --u = 1 pixel do cenário (o quarto tem 65 px de largura
+   e é desenhado pela largura, alinhado embaixo). Assim os itens acompanham o fundo. */
+.quarto { container-type: size; }
+.itens-quarto { position: absolute; inset: 0; --u: calc(100cqw / 65); pointer-events: none; }
+.item-quarto { position: absolute; image-rendering: pixelated; }
+.centro { z-index: 2; }
+.cocos-chao { z-index: 1; }
+.fio { position: absolute; background: #1B1030; }
+.btn .preco { background: var(--borda); color: var(--ambar-claro); padding: 2px 6px; margin-left: 6px; }
+.btn:disabled .preco { background: transparent; color: inherit; margin-left: 0; }
