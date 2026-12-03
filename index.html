@@ -127,6 +127,35 @@
 </div>
 
 <!-- Configurações -->
+<!-- Comemoração de evolução -->
+<dialog id="evolucao" class="painel dialogo centralizado evolucao">
+  <p class="sub">Seu morcego cresceu!</p>
+  <div id="evolucao-sprite" class="evolucao-sprite"></div>
+  <h2 id="evolucao-titulo">Evoluiu!</h2>
+  <p id="evolucao-texto" class="sub"></p>
+  <ul id="evolucao-itens" class="evolucao-itens"></ul>
+  <button id="evolucao-loja" class="btn roxo largo">VER NA LOJA</button>
+  <button id="evolucao-ok" class="btn ambar largo">EBA!</button>
+</dialog>
+
+<!-- Painel de debug (só aparece com ?debug=1) -->
+<button id="btn-debug" class="btn roxo btn-debug" hidden>DEBUG</button>
+<dialog id="debug" class="painel dialogo">
+  <h2>Debug</h2>
+  <p id="debug-info" class="sub"></p>
+  <div class="debug-grade">
+    <button class="btn ambar" data-debug="moedas">+100 moedas</button>
+    <button class="btn" data-debug="digerir">Digerir tudo</button>
+    <button class="btn" data-debug="hora">Relógio +1 h</button>
+    <button class="btn" data-debug="dia">Relógio +1 dia</button>
+    <button class="btn largo-2" data-debug="zerar">Voltar relógio pro agora</button>
+  </div>
+  <label class="debug-linha">Fase <select id="debug-fase"></select><button class="btn roxo" data-debug="fase">FORÇAR</button></label>
+  <label class="debug-linha">Próximo cocô <select id="debug-raridade"><option value="comum">comum</option><option value="dourado">dourado</option><option value="cosmico">cósmico</option></select><button class="btn roxo" data-debug="raridade">FORÇAR</button></label>
+  <label class="debug-linha">Humor do sprite <select id="debug-humor"></select></label>
+  <button id="debug-fechar" class="btn largo">FECHAR</button>
+</dialog>
+
 <!-- Escolher em qual chão colocar um item -->
 <dialog id="escolher-slot" class="painel dialogo centralizado">
   <h2 id="escolher-titulo">Onde colocar?</h2>

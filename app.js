@@ -45,8 +45,8 @@ const RARIDADES = {
   dourado: { nome: "Dourado", moedas: 50,  coco: "coco-dourado" },
   cosmico: { nome: "Cósmico", moedas: 100, coco: "coco-cosmico" },
 };
-/* FASES do morcego, pelo total de ideias digeridas.
-   (a evolução com comemoração entra na etapa 5; aqui só liberam itens da loja) */
+/* FASES do morcego, pelo total de ideias digeridas. Cada fase troca o
+   sprite e libera itens novos na loja (com tela de comemoração). */
 const FASES = [
   { id: "filhote",  nome: "Filhote",  min: 0 },
   { id: "morcego",  nome: "Morcego",  min: 5 },
@@ -103,8 +103,9 @@ const TIPOS = {
   maluca:   { nome: "Maluca",   coco: "coco-maluca",   raro: true },  // mais chance de cocô raro
   livre:    { nome: "Livre",    coco: "coco-comum" },                 // sem efeito
 };
-const VERSAO_ESQUEMA = 4; // 2: tipo das ideias · 3: moedas, raridade, sequência · 4: loja e quarto
+const VERSAO_ESQUEMA = 5; // 2: tipo das ideias · 3: moedas, raridade, sequência · 4: loja e quarto · 5: fase vista
 const CHAVE_SALVAR = "batideia-v1"; // mesma chave: a migração atualiza o que já está salvo
+const CHAVE_RELOGIO = "batideia-debug-relogio"; // relógio adiantado do modo debug
 
 /* Relógio do jogo. "deslocamento" permite ADIANTAR o tempo nos testes:
    no console do navegador, rode adiantarRelogio(5) pra pular 5 horas. */
@@ -130,6 +131,7 @@ function estadoNovo(t) {
     itensComprados: [],  // ids dos itens decorativos que já são seus
     itensNoQuarto: { parede: null, teto: null, chao1: null, chao2: null },
     remedios: 0,         // remédios guardados (consumível)
+    faseVista: "filhote", // última fase já comemorada (pra saber quando evoluiu)
   };
 }
 
@@ -150,6 +152,8 @@ function migrar(estado) {
   if (!Array.isArray(estado.itensComprados)) estado.itensComprados = [];
   estado.itensNoQuarto = Object.assign({ parede: null, teto: null, chao1: null, chao2: null }, estado.itensNoQuarto);
   if (typeof estado.remedios !== "number") estado.remedios = 0;
+  // quem já estava numa fase não ganha comemoração atrasada
+  if (!FASES.some(f => f.id === estado.faseVista)) estado.faseVista = faseAtual(estado).id;
   if (!Array.isArray(estado.efeitosHumor)) estado.efeitosHumor = [];
   if (!Array.isArray(estado.ultimosTipos)) estado.ultimosTipos = [];
   estado.versao = VERSAO_ESQUEMA;
@@ -292,6 +296,33 @@ function entradaDiaria(estado, t) {
 
 /* ---------- Loja e quarto ---------- */
 
+/* EVOLUÇÃO: se a fase atual passou da última comemorada, marca como vista
+   e retorna a fase nova (pra mostrar a comemoração). Senão retorna null. */
+function verificarEvolucao(estado) {
+  const atual = faseAtual(estado);
+  const indice = id => FASES.findIndex(f => f.id === id);
+  if (indice(atual.id) > indice(estado.faseVista)) {
+    estado.faseVista = atual.id;
+    return atual;
+  }
+  if (indice(atual.id) < indice(estado.faseVista)) estado.faseVista = atual.id; // (só acontece no debug)
+  return null;
+}
+// Itens que uma fase libera (pra listar na comemoração)
+function itensDaFase(faseId) {
+  return Object.keys(ITENS).filter(id => ITENS[id].fase === faseId);
+}
+
+/* SPRITE do morcego por fase e humor. Só a fase Morcego tem sprites de
+   humor; nas outras fases o humor usa o bat-morcego-* como aproximação. */
+const HUMORES = ["feliz", "comendo", "dormindo", "triste", "doente"];
+function spriteMorcego(faseId, humor) {
+  if (humor === "feliz" || !HUMORES.includes(humor)) return `bat-${faseId}`;
+  return `bat-morcego-${humor}`;
+}
+// tamanho (viewBox) de cada sprite de fase: o filhote é menor
+const TAMANHO_MORCEGO = { filhote: [32, 26], morcego: [42, 34], vampiro: [42, 33], lenda: [42, 34] };
+
 // Fase atual: a última cujo mínimo já foi alcançado
 function faseAtual(estado) {
   return FASES.filter(f => (estado.totalDigeridas || 0) >= f.min).pop();
@@ -400,7 +431,7 @@ if (typeof module !== "undefined") {
     REGRAS, TIPOS, RARIDADES, POSICAO_SLOT, TAMANHO_ITEM, HORA, MINUTO, VERSAO_ESQUEMA, estadoNovo, migrar,
     sortearRaridade, estaFedido, ehNoturno, moedasDoCoco, moedasVitoria, limparCoco,
     entradaDiaria, diaDe, FASES, ITENS, SLOTS, faseAtual, itemLiberado, comprar, colocar,
-    retirar, slotsDoItem, slotDoItem, contarPalavras, podeAlimentar, alimentar,
+    retirar, slotsDoItem, slotDoItem, verificarEvolucao, itensDaFase, spriteMorcego, HUMORES, contarPalavras, podeAlimentar, alimentar,
     processarDigestao, calcularFome, calcularLimpeza, calcularHumor, estaBravo,
     estaFedendo, aplicarBonus, formatarDuracao, validarBackup,
   };
@@ -466,6 +497,11 @@ function iniciarApp() {
   let desfazer = null;      // { lembrete, timer }
   let telaAtual = "inicio";
 
+  /* MODO DEBUG: abra com ?debug=1. Mostra um painel com atalhos de teste.
+     O relógio adiantado fica salvo enquanto o debug estiver ligado. */
+  const debug = { ativo: new URLSearchParams(location.search).get("debug") === "1", humor: null };
+  if (debug.ativo) deslocamento = Number(localStorage.getItem(CHAVE_RELOGIO)) || 0;
+
   /* ----- salvar / carregar ----- */
   function carregar() {
     try {
@@ -506,7 +542,7 @@ function iniciarApp() {
     const comeu = alimentar(estado, campo.value, agora(), tipo);
     if (comeu) {
       campo.value = "";
-      comendoAte = Date.now() + 2500;
+      comendoAte = Date.now() + 2000; // cara de "comendo" por 2 s
       falaComendo = comeu.enjoou ? "Bleh… de novo? Enjoei!"
         : tipo === "estudo" ? "Nham! Estudar me deixa feliz!"
         : tipo === "trabalho" ? "Nham! Ideia de trabalho, hein?"
@@ -527,12 +563,16 @@ function iniciarApp() {
   }
 
   /* ----- fala e expressão do morcego ----- */
+  /* Retorna [humor do sprite, fala]. Humores: feliz, comendo, dormindo, triste, doente.
+     (o "doente" de verdade vem da etapa do abandono; aqui ele já é lido do estado) */
   function humorAtual(t) {
+    if (debug.humor) return [debug.humor, "(debug: humor forçado)"];
     const hora = new Date(t).getHours();
     const limpeza = calcularLimpeza(estado, t);
     const fome = calcularFome(estado, t);
     if (Date.now() < comendoAte) return ["comendo", falaComendo];
-    if (estaBravo(estado, t)) return ["bravo", "Limpa essa bagunça!!"];
+    if (estado.estadoBicho === "doente") return ["doente", "Tô dodói… me cuida?"];
+    if (estaBravo(estado, t)) return ["triste", "Limpa essa bagunça!!"];
     if (hora < 6) return ["dormindo", "Zzz… (sonhando com ideias)"];
     if (estado.ideias.length >= REGRAS.barrigas) return ["feliz", "Tô cheio! Digerindo…"];
     if (limpeza < 70) return ["triste", "Tá ficando fedido aqui…"];
@@ -561,11 +601,17 @@ function iniciarApp() {
     $("barrigas").innerHTML = html;
 
     const [expressao, fala] = humorAtual(t);
-    if (expressao !== ultimaExpressao) {
+    const chaveSprite = faseAtual(estado).id + expressao;
+    if (chaveSprite !== ultimaExpressao) {
       const m = $("morcego");
-      m.innerHTML = img(SPRITES[expressao], `Morcego ${expressao}`);
+      const fase = faseAtual(estado);
+      const [w, h] = TAMANHO_MORCEGO[fase.id];
+      m.innerHTML = img(sprite(spriteMorcego(fase.id, expressao)), `${fase.nome} ${expressao}`);
+      // 6 px de tela por pixel do sprite: o filhote fica menor que os outros
+      m.style.width = w * 6 + "px";
+      m.style.height = h * 6 + "px";
       m.className = "morcego " + (expressao === "comendo" ? "comendo" : expressao === "dormindo" ? "" : "voando");
-      ultimaExpressao = expressao;
+      ultimaExpressao = chaveSprite;
     }
     $("fala").textContent = fala;
 
@@ -793,6 +839,8 @@ function iniciarApp() {
   function atualizar() {
     const t = agora();
     if (processarDigestao(estado, t, sorteDoProximo()) > 0) salvar(); // saiu cocô novo!
+    const evoluiu = verificarEvolucao(estado);
+    if (evoluiu) { salvar(); comemorar(evoluiu); }
     verificarDiaria(t);
     $("hud-moedas").textContent = estado.moedas;
     $("hud-sequencia").textContent = estado.sequencia.atual;
@@ -806,6 +854,24 @@ function iniciarApp() {
     if (telaAtual === "loja") desenharLoja();
   }
   setInterval(atualizar, 1000);
+
+  /* ----- comemoração de evolução ----- */
+  function comemorar(fase) {
+    const [w, h] = TAMANHO_MORCEGO[fase.id];
+    $("evolucao-sprite").innerHTML = img(sprite(`bat-${fase.id}`), fase.nome);
+    $("evolucao-sprite").style.width = w * 4 + "px";
+    $("evolucao-sprite").style.height = h * 4 + "px";
+    $("evolucao-titulo").textContent = `Evoluiu pra ${fase.nome}!`;
+    const novos = itensDaFase(fase.id);
+    $("evolucao-itens").innerHTML = novos.length
+      ? novos.map(id => `<li>${img(sprite("item-" + id), ITENS[id].nome)}<span>${ITENS[id].nome}</span></li>`).join("")
+      : "";
+    $("evolucao-texto").textContent = novos.length ? "Itens novos na loja:" : "";
+    if ($("diario").open) $("diario").close(); // a comemoração tem prioridade
+    if (!$("evolucao").open) $("evolucao").showModal();
+  }
+  $("evolucao-ok").addEventListener("click", () => { $("evolucao").close(); ultimaExpressao = ""; atualizar(); });
+  $("evolucao-loja").addEventListener("click", () => { $("evolucao").close(); irPara("loja"); });
 
   /* ----- entrada diária: popup na primeira abertura do dia ----- */
   function verificarDiaria(t) {
@@ -871,7 +937,12 @@ function iniciarApp() {
   window.forcarRaridade = r => { raridadeForcada = r in NUMERO_DA_SORTE ? r : null; return raridadeForcada; };
 
   // Para testes: adiantarRelogio(5) pula 5 horas no tempo do jogo
-  window.adiantarRelogio = horas => { deslocamento += horas * HORA; atualizar(); return new Date(agora()).toLocaleString(); };
+  window.adiantarRelogio = horas => {
+    deslocamento += horas * HORA;
+    if (debug.ativo) localStorage.setItem(CHAVE_RELOGIO, deslocamento); // o debug lembra o relógio adiantado
+    atualizar();
+    return new Date(agora()).toLocaleString();
+  };
 
   /* ---------- 5. MINIGAMES ---------- */
   let pararJogo = null; // função que encerra o jogo atual
@@ -925,7 +996,7 @@ function iniciarApp() {
     const ctx = canvas.getContext("2d");
     const W = canvas.width = 120, H = canvas.height = Math.round(120 * area.clientHeight / area.clientWidth);
     ctx.imageSmoothingEnabled = false;
-    const imgBat = carregarImagem(SPRITES.feliz);
+    const imgBat = carregarImagem(sprite(spriteMorcego(faseAtual(estado).id, "feliz")));
     const imgOsso = carregarImagem(SPRITES.osso);
     let batX = W / 2, ossos = [], pegos = 0, inicio = performance.now(), proximo = 0, rodando = true;
 
@@ -1031,7 +1102,49 @@ function iniciarApp() {
   // Carrega um sprite pra desenhar no canvas
   function carregarImagem(src) { const i = new Image(); i.src = src; return i; }
 
+  /* ----- painel de debug ----- */
+  function montarDebug() {
+    $("btn-debug").hidden = false;
+    $("btn-debug").addEventListener("click", () => { atualizarDebug(); $("debug").showModal(); });
+    $("debug-fechar").addEventListener("click", () => $("debug").close());
+    $("debug-fase").innerHTML = FASES.map(f => `<option value="${f.id}">${f.nome} (${f.min}+)</option>`).join("");
+    $("debug-humor").innerHTML = '<option value="">automático</option>' + HUMORES.map(h => `<option>${h}</option>`).join("");
+
+    $("debug").addEventListener("click", e => {
+      const acao = e.target.closest("[data-debug]");
+      if (!acao) return;
+      const t = agora();
+      switch (acao.dataset.debug) {
+        case "moedas": estado.moedas += 100; break;            // não conta nas estatísticas
+        case "hora": window.adiantarRelogio(1); break;
+        case "dia": window.adiantarRelogio(24); break;
+        case "zerar": deslocamento = 0; localStorage.removeItem(CHAVE_RELOGIO); break;
+        case "digerir": estado.ideias.forEach(i => { i.fim = t; }); break; // tudo pronto agora
+        case "fase": {
+          const fase = FASES.find(f => f.id === $("debug-fase").value);
+          estado.totalDigeridas = fase.min; // a evolução (e a comemoração) acontece no atualizar()
+          $("debug").close();
+          break;
+        }
+        case "raridade": window.forcarRaridade($("debug-raridade").value); break;
+      }
+      salvar();
+      ultimaExpressao = "";
+      atualizar();
+      atualizarDebug();
+    });
+    $("debug-humor").addEventListener("change", e => { debug.humor = e.target.value || null; ultimaExpressao = ""; atualizar(); });
+  }
+  function atualizarDebug() {
+    const fase = faseAtual(estado);
+    $("debug-info").innerHTML = `Relógio: ${new Date(agora()).toLocaleString()}<br>
+      Fase: ${fase.nome} · digeridas: ${estado.totalDigeridas}<br>
+      Moedas: ${estado.moedas} · próxima raridade: ${raridadeForcada || "sorteio"}`;
+    $("debug-fase").value = fase.id;
+  }
+
   /* ---------- 6. INICIALIZAÇÃO ---------- */
+  if (debug.ativo) montarDebug();
   // Modo demonstração: abra index.html?demo pra preencher com dados de exemplo
   if (new URLSearchParams(location.search).has("demo")) {
     const t = agora();
@@ -1046,6 +1159,7 @@ function iniciarApp() {
     estado.lembretes[0].raridade = "comum";
     estado.moedas = estado.moedasTotal = 135;
     estado.totalDigeridas = 26; // fase Vampiro: libera quase tudo na loja
+    estado.faseVista = "vampiro"; // sem comemoração no demo
     estado.itensComprados = ["planta", "quadro", "bola-disco", "sofa-caixao", "vela"];
     estado.itensNoQuarto = { parede: "quadro", teto: "bola-disco", chao1: "planta", chao2: "sofa-caixao" };
     estado.sequencia = { atual: 3, maior: 3, ultimoDia: diaDe(t) };

@@ -350,4 +350,58 @@ teste("migração para v4 cria loja vazia e conta os cocôs já existentes", () 
   assert.strictEqual(m.remedios, 0);
 });
 
+/* ---------- Etapa 4: evolução e humores do sprite ---------- */
+
+teste("evolução: comemora uma vez ao passar de fase", () => {
+  const e = L.estadoNovo(T0);
+  assert.strictEqual(L.verificarEvolucao(e), null, "filhote não comemora");
+  e.totalDigeridas = 5;
+  assert.strictEqual(L.verificarEvolucao(e).id, "morcego");
+  assert.strictEqual(L.verificarEvolucao(e), null, "só uma vez");
+  e.totalDigeridas = 80; // pulou direto de Morcego pra Lenda
+  assert.strictEqual(L.verificarEvolucao(e).id, "lenda");
+});
+
+teste("evolui digerindo de verdade (4 -> 5 ideias)", () => {
+  const e = L.estadoNovo(T0);
+  e.totalDigeridas = 4;
+  L.alimentar(e, "a", T0);
+  L.processarDigestao(e, T0 + HORA);
+  assert.strictEqual(L.verificarEvolucao(e).id, "morcego");
+});
+
+teste("cada fase libera seus itens", () => {
+  assert.deepStrictEqual(L.itensDaFase("morcego"), ["quadro", "poleiro"]);
+  assert.deepStrictEqual(L.itensDaFase("vampiro"), ["bola-disco", "sofa-caixao"]);
+  assert.deepStrictEqual(L.itensDaFase("lenda"), ["trofeu"]);
+});
+
+teste("sprite: fase no feliz, bat-morcego-* nos outros humores", () => {
+  assert.strictEqual(L.spriteMorcego("filhote", "feliz"), "bat-filhote");
+  assert.strictEqual(L.spriteMorcego("vampiro", "feliz"), "bat-vampiro");
+  assert.strictEqual(L.spriteMorcego("morcego", "dormindo"), "bat-morcego-dormindo");
+  assert.strictEqual(L.spriteMorcego("lenda", "doente"), "bat-morcego-doente");
+  assert.strictEqual(L.spriteMorcego("filhote", "comendo"), "bat-morcego-comendo");
+});
+
+teste("todos os sprites de fase e humor existem", () => {
+  const fs = require("fs"), path = require("path");
+  for (const f of L.FASES) for (const h of L.HUMORES) {
+    const arq = path.join(__dirname, "..", "assets", "sprites", L.spriteMorcego(f.id, h) + ".svg");
+    assert.ok(fs.existsSync(arq), "falta " + arq);
+  }
+});
+
+teste("migração v5: quem já está numa fase não ganha comemoração atrasada", () => {
+  const v4 = {
+    versao: 4, ideias: [], lembretes: [], efeitosHumor: [], ultimosTipos: [], moedas: 0, moedasTotal: 0,
+    sequencia: { atual: 0, maior: 0, ultimoDia: null }, ultimaRefeicao: T0,
+    descanso: { osso: 0, caca: 0, memoria: 0 }, totalDigeridas: 30, itensComprados: [],
+    itensNoQuarto: { parede: null, teto: null, chao1: null, chao2: null }, remedios: 0,
+  };
+  const m = L.migrar(v4);
+  assert.strictEqual(m.faseVista, "vampiro");
+  assert.strictEqual(L.verificarEvolucao(m), null);
+});
+
 console.log(`\n${ok} testes passaram`);
