@@ -1,0 +1,614 @@
+/* ============================================================
+   BatIdeia – um morcego que COME IDEIAS e faz COCÔ DE LEMBRETES
+   ------------------------------------------------------------
+   Organização do arquivo:
+     1. Constantes das regras do jogo
+     2. Lógica pura (sem tela): estado, digestão, barras
+        -> pode ser testada no Node (ver testes/logica.test.js)
+     3. Pixel art (desenhos feitos com "mapas" de letras)
+     4. Interface: Início, Lembretes, Jogos, Configurações
+     5. Minigames
+     6. Inicialização + service worker
+   ============================================================ */
+
+/* ---------- 1. REGRAS ---------- */
+const HORA = 60 * 60 * 1000;
+const MINUTO = 60 * 1000;
+const REGRAS = {
+  barrigas: 3,               // até 3 ideias digerindo ao mesmo tempo
+  msPorPalavra: HORA,        // 1 hora por palavra
+  maxPalavras: 60,
+  limpezaPorCoco: 20,        // limpeza = 100 - 20 por cocô
+  fomePorHora: 8,            // fome sobe 8 pontos por hora sem comer
+  fomeQueCaiAoComer: 35,
+  bravoCocos: 3,             // 3+ cocôs = bravo
+  bravoFedidoMs: 48 * HORA,  // ou um cocô parado há mais de 48 h
+  fedendoMs: 24 * HORA,      // passou de 24 h = "fedendo"
+  bonusJogoMs: 60 * MINUTO,  // vencer adianta até 60 min
+  descansoJogoMs: 20 * MINUTO,
+  desfazerMs: 6000,
+};
+const CHAVE_SALVAR = "batideia-v1";
+
+/* Relógio do jogo. "deslocamento" permite ADIANTAR o tempo nos testes:
+   no console do navegador, rode adiantarRelogio(5) pra pular 5 horas. */
+let deslocamento = 0;
+function agora() { return Date.now() + deslocamento; }
+
+/* ---------- 2. LÓGICA PURA ---------- */
+
+// Estado inicial de um morcego novinho
+function estadoNovo(t) {
+  return {
+    versao: 1,
+    ideias: [],          // { id, texto, palavras, inicio, fim } (digerindo)
+    lembretes: [],       // { id, texto, criadoEm } (cocôs prontos)
+    ultimaRefeicao: t - 5 * HORA, // começa com um pouco de fome
+    descanso: { osso: 0, caca: 0, memoria: 0 }, // quando cada jogo fica pronto
+  };
+}
+
+function contarPalavras(texto) {
+  const t = texto.trim();
+  return t ? t.split(/\s+/).length : 0;
+}
+
+function gerarId() {
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+}
+
+// Pode comer? Precisa de barriga livre e texto válido
+function podeAlimentar(estado, texto) {
+  const n = contarPalavras(texto);
+  return estado.ideias.length < REGRAS.barrigas && n > 0 && n <= REGRAS.maxPalavras;
+}
+
+// Come uma ideia: ela entra numa barriga e começa a digerir
+function alimentar(estado, texto, t) {
+  if (!podeAlimentar(estado, texto)) return false;
+  const palavras = contarPalavras(texto);
+  estado.ideias.push({
+    id: gerarId(),
+    texto: texto.trim(),
+    palavras,
+    inicio: t,
+    fim: t + palavras * REGRAS.msPorPalavra,
+  });
+  // comer diminui a fome: "voltamos" a última refeição no tempo
+  const fomeDepois = Math.max(0, calcularFome(estado, t) - REGRAS.fomeQueCaiAoComer);
+  estado.ultimaRefeicao = t - (fomeDepois / REGRAS.fomePorHora) * HORA;
+  return true;
+}
+
+/* DIGESTÃO: olha as ideias e transforma em cocô (lembrete) as que já
+   terminaram. Como tudo é baseado em timestamps, funciona mesmo que o
+   app tenha ficado fechado: ao abrir, calculamos o que já terminou.
+   Retorna quantos cocôs novos saíram. */
+function processarDigestao(estado, t) {
+  const prontas = estado.ideias.filter(i => i.fim <= t);
+  estado.ideias = estado.ideias.filter(i => i.fim > t);
+  for (const i of prontas) {
+    // o cocô "nasceu" na hora em que a digestão terminou (não na hora que abrimos o app)
+    estado.lembretes.push({ id: i.id, texto: i.texto, criadoEm: i.fim });
+  }
+  estado.lembretes.sort((a, b) => a.criadoEm - b.criadoEm);
+  return prontas.length;
+}
+
+function limitar(v) { return Math.max(0, Math.min(100, Math.round(v))); }
+
+function calcularFome(estado, t) {
+  return limitar(((t - estado.ultimaRefeicao) / HORA) * REGRAS.fomePorHora);
+}
+
+function calcularLimpeza(estado) {
+  return limitar(100 - REGRAS.limpezaPorCoco * estado.lembretes.length);
+}
+
+function estaBravo(estado, t) {
+  return estado.lembretes.length >= REGRAS.bravoCocos ||
+    estado.lembretes.some(l => t - l.criadoEm > REGRAS.bravoFedidoMs);
+}
+
+// Humor depende da fome e da limpeza. Bravo derruba o humor.
+function calcularHumor(estado, t) {
+  const fome = calcularFome(estado, t);
+  const limpeza = calcularLimpeza(estado);
+  let humor = 100 - fome * 0.5 - (100 - limpeza) * 0.6;
+  if (estaBravo(estado, t)) humor = Math.min(humor, 15);
+  return limitar(humor);
+}
+
+function estaFedendo(lembrete, t) { return t - lembrete.criadoEm > REGRAS.fedendoMs; }
+
+// Bônus de minigame: adianta até 60 min da ideia MAIS ATRASADA (a que termina por último)
+function aplicarBonus(estado, t) {
+  if (!estado.ideias.length) return 0;
+  const atrasada = estado.ideias.reduce((a, b) => (b.fim > a.fim ? b : a));
+  const reduzir = Math.min(REGRAS.bonusJogoMs, Math.max(0, atrasada.fim - t));
+  atrasada.fim -= reduzir;
+  processarDigestao(estado, t);
+  return reduzir;
+}
+
+// "2h 10m", "12m 05s", "3d 4h"
+function formatarDuracao(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60), seg = s % 60;
+  if (d > 0) return `${d}d ${h}h`;
+  if (h > 0) return `${h}h ${String(m).padStart(2, "0")}m`;
+  if (m > 0) return `${m}m ${String(seg).padStart(2, "0")}s`;
+  return `${seg}s`;
+}
+
+// Lê um backup e confere se tem o formato certo
+function validarBackup(obj) {
+  return obj && Array.isArray(obj.ideias) && Array.isArray(obj.lembretes) &&
+    typeof obj.ultimaRefeicao === "number" && obj.descanso && typeof obj.descanso === "object";
+}
+
+// Deixa a lógica disponível pros testes no Node
+if (typeof module !== "undefined") {
+  module.exports = {
+    REGRAS, HORA, MINUTO, estadoNovo, contarPalavras, podeAlimentar, alimentar,
+    processarDigestao, calcularFome, calcularLimpeza, calcularHumor, estaBravo,
+    estaFedendo, aplicarBonus, formatarDuracao, validarBackup,
+  };
+}
+
+/* ---------- 3. PIXEL ART ----------
+   Cada desenho é uma lista de linhas; cada letra é um pixel de uma cor
+   (ponto = transparente). A função pixelSvg transforma isso em SVG. */
+const CORES = {
+  K: "#1B1030", P: "#5A3EA8", L: "#8B6CE0", W: "#FFFFFF", R: "#FF8FB0",
+  I: "#F29BC8", B: "#DCCBFF", M: "#8A5A2B", H: "#BF8A4C", D: "#3B2312",
+  O: "#F2EEFF", A: "#FFB547", Y: "#FFD27A", V: "#A78BFA", G: "#4FD1A0",
+  C: "#B3A9D9", Z: "#B3A9D9", X: "#C0485E",
+};
+
+function pixelSvg(linhas, cores = CORES, rotulo = "") {
+  const altura = linhas.length, largura = linhas[0].length;
+  let rects = "";
+  linhas.forEach((linha, y) => {
+    [...linha].forEach((c, x) => {
+      if (c !== "." && cores[c]) rects += `<rect x="${x}" y="${y}" width="1.02" height="1.02" fill="${cores[c]}"/>`;
+    });
+  });
+  const aria = rotulo ? `role="img" aria-label="${rotulo}"` : 'aria-hidden="true"';
+  return `<svg viewBox="0 0 ${largura} ${altura}" shape-rendering="crispEdges" ${aria}>${rects}</svg>`;
+}
+
+/* Sprites em assets/ (gerados por ferramentas/gerar-sprites.py a partir do
+   gerador-pixel-art.py). Cada expressão do morcego é um arquivo. */
+const SPRITES = {
+  feliz: "assets/bat.svg", bravo: "assets/bat-bravo.svg", comendo: "assets/bat-comendo.svg",
+  dormindo: "assets/bat-dormindo.svg", triste: "assets/bat-triste.svg",
+  coco: "assets/coco.svg", osso: "assets/osso.svg", quarto: "assets/quarto.svg",
+};
+function img(src, alt = "") { return `<img class="pix" src="${src}" alt="${alt}" draggable="false">`; }
+
+// Ícones da navbar (paths do design original, em currentColor)
+const ICONES = {
+  bat: `<svg viewBox="0 0 12 7" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="M0 0h2v5h-2zM10 0h2v5h-2zM2 1h2v2h-2zM8 1h2v2h-2zM4 2h4v3h-4zM2 3h1v4h-1zM9 3h1v4h-1zM3 4h1v1h-1zM8 4h1v1h-1zM1 5h1v1h-1zM5 5h2v1h-2zM10 5h1v1h-1z"/></svg>`,
+  coco: `<svg viewBox="0 0 9 8" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="M4 0h1v8h-1zM3 1h1v4h-1zM5 1h1v4h-1zM2 2h1v6h-1zM6 2h1v6h-1zM1 4h1v4h-1zM7 4h1v4h-1zM0 5h1v2h-1zM8 5h1v2h-1zM3 6h1v2h-1zM5 6h1v2h-1z"/></svg>`,
+  controle: `<svg viewBox="0 0 12 6" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="M1 0h10v2h-10zM0 1h1v3h-1zM11 1h1v3h-1zM1 2h1v1h-1zM3 2h6v1h-6zM10 2h1v1h-1zM4 3h6v1h-6zM1 4h1v1h-1zM3 4h2v1h-2zM7 4h4v1h-4zM2 5h2v1h-2zM8 5h2v1h-2z"/></svg>`,
+  engrenagem: pixelSvg(["..C.C..", ".CCCCC.", "CCC.CCC", ".C...C.", "CCC.CCC", ".CCCCC.", "..C.C.."]),
+};
+
+/* ---------- 4. INTERFACE ---------- */
+if (typeof document !== "undefined") iniciarApp();
+
+function iniciarApp() {
+  const $ = id => document.getElementById(id);
+  let estado = carregar();
+  let comendoAte = 0;       // morcego fica com cara de "comendo" por uns segundos
+  let desfazer = null;      // { lembrete, timer }
+  let telaAtual = "inicio";
+
+  /* ----- salvar / carregar ----- */
+  function carregar() {
+    try {
+      const salvo = JSON.parse(localStorage.getItem(CHAVE_SALVAR));
+      if (validarBackup(salvo)) return salvo;
+    } catch (e) { /* dado corrompido: começa do zero */ }
+    return estadoNovo(agora());
+  }
+  function salvar() { localStorage.setItem(CHAVE_SALVAR, JSON.stringify(estado)); }
+
+  // Pede ao navegador pra não apagar nossos dados quando faltar espaço
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+
+  /* ----- desenhos fixos ----- */
+  $("quarto-fundo").innerHTML = img(SPRITES.quarto);
+  document.querySelectorAll(".ico").forEach(el => { el.innerHTML = ICONES[el.dataset.ico] || ""; });
+
+  /* ----- navegação ----- */
+  document.querySelectorAll(".aba").forEach(aba => {
+    aba.addEventListener("click", () => irPara(aba.dataset.tela));
+  });
+  function irPara(tela) {
+    telaAtual = tela;
+    document.querySelectorAll(".tela").forEach(s => s.classList.toggle("ativa", s.id === "tela-" + tela));
+    document.querySelectorAll(".aba").forEach(a => {
+      a.classList.toggle("ativa", a.dataset.tela === tela);
+      if (a.dataset.tela === tela) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    });
+    atualizar();
+  }
+
+  /* ----- alimentar ----- */
+  const campo = $("ideia");
+  campo.addEventListener("input", atualizarFormulario);
+  $("form-ideia").addEventListener("submit", e => {
+    e.preventDefault();
+    if (alimentar(estado, campo.value, agora())) {
+      campo.value = "";
+      comendoAte = Date.now() + 2500;
+      salvar();
+      atualizar();
+    }
+  });
+  function atualizarFormulario() {
+    const n = contarPalavras(campo.value);
+    const cont = $("contador");
+    cont.textContent = `${n}/${REGRAS.maxPalavras} palavras`;
+    cont.classList.toggle("estourou", n > REGRAS.maxPalavras);
+    const cheio = estado.ideias.length >= REGRAS.barrigas;
+    $("btn-alimentar").disabled = cheio || !podeAlimentar(estado, campo.value);
+    campo.placeholder = cheio ? "barrigas cheias… espere digerir" : "ex: ligar pro cliente";
+  }
+
+  /* ----- fala e expressão do morcego ----- */
+  function humorAtual(t) {
+    const hora = new Date(t).getHours();
+    const limpeza = calcularLimpeza(estado);
+    const fome = calcularFome(estado, t);
+    if (Date.now() < comendoAte) return ["comendo", "Nham nham! Que ideia boa."];
+    if (estaBravo(estado, t)) return ["bravo", "Limpa essa bagunça!!"];
+    if (hora < 6) return ["dormindo", "Zzz… (sonhando com ideias)"];
+    if (estado.ideias.length >= REGRAS.barrigas) return ["feliz", "Tô cheio! Digerindo…"];
+    if (limpeza < 70) return ["triste", "Tá ficando fedido aqui…"];
+    if (fome >= 60) return ["triste", "Tô com fome de ideia!"];
+    return ["feliz", "Tô feliz! Me dá mais ideia?"];
+  }
+
+  /* ----- desenhar tela Início ----- */
+  let ultimaExpressao = "";
+  function desenharInicio(t) {
+    $("b-fome").style.width = calcularFome(estado, t) + "%";
+    $("b-humor").style.width = calcularHumor(estado, t) + "%";
+    $("b-limpeza").style.width = calcularLimpeza(estado) + "%";
+
+    // barrigas: uma caixinha por vaga
+    let html = "";
+    for (let i = 0; i < REGRAS.barrigas; i++) {
+      const ideia = estado.ideias[i];
+      if (!ideia) { html += `<div class="painel barriga livre">livre</div>`; continue; }
+      const total = ideia.fim - ideia.inicio;
+      const pct = Math.min(100, ((t - ideia.inicio) / total) * 100);
+      html += `<div class="painel barriga" title="${escapar(ideia.texto)}">
+        <span class="tempo">${formatarDuracao(ideia.fim - t)}</span>
+        <div class="trilho"><div class="enchimento roxo" style="width:${pct}%"></div></div></div>`;
+    }
+    $("barrigas").innerHTML = html;
+
+    const [expressao, fala] = humorAtual(t);
+    if (expressao !== ultimaExpressao) {
+      const m = $("morcego");
+      m.innerHTML = img(SPRITES[expressao], `Morcego ${expressao}`);
+      m.className = "morcego " + (expressao === "comendo" ? "comendo" : expressao === "dormindo" ? "" : "voando");
+      ultimaExpressao = expressao;
+    }
+    $("fala").textContent = fala;
+
+    // cocôs no chão: posição "aleatória" mas fixa pra cada lembrete
+    const chao = $("cocos-chao");
+    const ids = estado.lembretes.map(l => l.id + estaFedendo(l, t)).join();
+    if (chao.dataset.ids !== ids) {
+      chao.dataset.ids = ids;
+      chao.innerHTML = estado.lembretes.slice(0, 10).map((l, i) => {
+        const h = hash(l.id);
+        const x = 4 + ((h % 20) + i * 31) % 80;
+        const y = 8 + ((h >> 4) + i * 23) % 55;
+        return `<button class="coco-chao ${estaFedendo(l, t) ? "fedendo" : ""}" style="left:${x}%;top:${y}%"
+          aria-label="Lembrete: ${escapar(l.texto)}" data-ir="lembretes">${img(SPRITES.coco)}</button>`;
+      }).join("");
+    }
+    atualizarFormulario();
+  }
+  $("cocos-chao").addEventListener("click", e => { if (e.target.closest(".coco-chao")) irPara("lembretes"); });
+
+  /* ----- tela Lembretes ----- */
+  function desenharLembretes(t) {
+    const lista = $("lista-lembretes");
+    // mais antigos (mais fedidos) primeiro
+    lista.innerHTML = estado.lembretes.map(l => {
+      const fede = estaFedendo(l, t);
+      return `<li class="painel item ${fede ? "fedendo" : ""}">
+        <span class="ico-grande">${img(SPRITES.coco)}</span>
+        <div class="meio"><p class="texto">${escapar(l.texto)}</p>
+          <p class="meta">solto há ${formatarDuracao(t - l.criadoEm)}${fede ? ' · <span class="tag-fedendo">fedendo</span>' : ""}</p></div>
+        <button class="btn ambar pequeno" data-limpar="${l.id}">LIMPAR</button></li>`;
+    }).join("");
+    $("vazio-lembretes").hidden = estado.lembretes.length > 0;
+  }
+  $("lista-lembretes").addEventListener("click", e => {
+    const btn = e.target.closest("[data-limpar]");
+    if (btn) limpar(btn.dataset.limpar);
+  });
+
+  function limpar(id) {
+    const lembrete = estado.lembretes.find(l => l.id === id);
+    if (!lembrete) return;
+    confirmarDesfazer(); // se havia outro pendente, efetiva antes
+    estado.lembretes = estado.lembretes.filter(l => l.id !== id);
+    salvar();
+    desfazer = { lembrete, timer: setTimeout(confirmarDesfazer, REGRAS.desfazerMs) };
+    $("toast-texto").textContent = "Cocô limpo!";
+    $("toast").hidden = false;
+    atualizar();
+  }
+  function confirmarDesfazer() {
+    if (!desfazer) return;
+    clearTimeout(desfazer.timer);
+    desfazer = null;
+    $("toast").hidden = true;
+  }
+  $("toast-desfazer").addEventListener("click", () => {
+    if (!desfazer) return;
+    estado.lembretes.push(desfazer.lembrete);
+    estado.lembretes.sort((a, b) => a.criadoEm - b.criadoEm);
+    salvar();
+    confirmarDesfazer();
+    atualizar();
+  });
+
+  /* ----- tela Jogos ----- */
+  const JOGOS = [
+    { id: "osso", nome: "OSSO VOADOR", desc: "Arraste o dedo e pegue 10 ossos em 25 s.", icone: () => img(SPRITES.osso), iniciar: jogoOsso },
+    { id: "caca", nome: "CAÇA-COCÔ", desc: "Toque em 12 cocôs em 20 s.", icone: () => img(SPRITES.coco), iniciar: jogoCaca },
+    { id: "memoria", nome: "MEMÓRIA", desc: "Repita a sequência de luzes até a rodada 5.", icone: () => pixelSvg(["AA.VV", "AA.VV", ".....", "GG.YY", "GG.YY"]), iniciar: jogoMemoria },
+  ];
+  function desenharJogos(t) {
+    $("lista-jogos").innerHTML = JOGOS.map(j => {
+      const falta = (estado.descanso[j.id] || 0) - t;
+      const pronto = falta <= 0;
+      return `<li class="painel item">
+        <span class="ico-grande">${j.icone()}</span>
+        <div class="meio"><p class="texto">${j.nome}</p><p class="meta">${j.desc}</p>
+          <p class="meta">${pronto ? '<span class="status-pronto">pronto</span>' : "descansando: " + formatarDuracao(falta)}</p></div>
+        <button class="btn roxo pequeno" data-jogar="${j.id}" ${pronto ? "" : "disabled"}>JOGAR</button></li>`;
+    }).join("");
+  }
+  $("lista-jogos").addEventListener("click", e => {
+    const btn = e.target.closest("[data-jogar]");
+    if (!btn) return;
+    const jogo = JOGOS.find(j => j.id === btn.dataset.jogar);
+    if ((estado.descanso[jogo.id] || 0) > agora()) return;
+    abrirJogo(jogo);
+  });
+
+  /* ----- atualização geral (roda a cada segundo) ----- */
+  function atualizar() {
+    const t = agora();
+    if (processarDigestao(estado, t) > 0) salvar(); // saiu cocô novo!
+    const n = estado.lembretes.length;
+    $("badge").hidden = n === 0;
+    $("badge").textContent = n;
+    if (telaAtual === "inicio") desenharInicio(t);
+    if (telaAtual === "lembretes") desenharLembretes(t);
+    if (telaAtual === "jogos") desenharJogos(t);
+  }
+  setInterval(atualizar, 1000);
+  // ao voltar pro app (ex.: estava em segundo plano), recalcula na hora
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) atualizar(); });
+
+  /* ----- configurações: backup ----- */
+  $("btn-config").addEventListener("click", () => $("config").showModal());
+  $("btn-fechar-config").addEventListener("click", () => $("config").close());
+  $("btn-exportar").addEventListener("click", () => {
+    const blob = new Blob([JSON.stringify(estado, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `batideia-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  });
+  $("arq-importar").addEventListener("change", async e => {
+    const arquivo = e.target.files[0];
+    if (!arquivo) return;
+    try {
+      const dados = JSON.parse(await arquivo.text());
+      if (!validarBackup(dados)) throw new Error("formato");
+      if (!confirm("Substituir os dados atuais pelo backup?")) return;
+      estado = dados;
+      salvar();
+      $("config").close();
+      atualizar();
+      alert("Backup importado!");
+    } catch (err) {
+      alert("Esse arquivo não é um backup do BatIdeia.");
+    } finally {
+      e.target.value = "";
+    }
+  });
+
+  /* ----- utilidades ----- */
+  function escapar(s) {
+    return s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  }
+  function hash(s) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h; }
+
+  // Para testes: adiantarRelogio(5) pula 5 horas no tempo do jogo
+  window.adiantarRelogio = horas => { deslocamento += horas * HORA; atualizar(); return new Date(agora()).toLocaleString(); };
+
+  /* ---------- 5. MINIGAMES ---------- */
+  let pararJogo = null; // função que encerra o jogo atual
+
+  function abrirJogo(jogo) {
+    $("jogo").hidden = false;
+    $("jogo-nome").textContent = jogo.nome;
+    $("jogo-info").textContent = "";
+    $("jogo-area").innerHTML = "";
+    pararJogo = jogo.iniciar($("jogo-area"), $("jogo-info"), venceu => terminarJogo(jogo, venceu));
+  }
+  function terminarJogo(jogo, venceu) {
+    if (pararJogo) pararJogo();
+    pararJogo = null;
+    const t = agora();
+    estado.descanso[jogo.id] = t + REGRAS.descansoJogoMs;
+    let msg = "Não foi dessa vez. Tente de novo em 20 min!";
+    if (venceu) {
+      const ganho = aplicarBonus(estado, t);
+      msg = ganho > 0 ? `Digestão adiantada em ${Math.round(ganho / MINUTO)} min!` : "Venceu! (Mas não tinha ideia digerindo.)";
+    }
+    salvar();
+    $("jogo-area").innerHTML = `<div class="painel mensagem"><h2>${venceu ? "VITÓRIA!" : "FIM DE JOGO"}</h2>
+      <p>${msg}</p><button class="btn ambar largo" id="jogo-ok">OK</button></div>`;
+    $("jogo-ok").onclick = fecharJogo;
+  }
+  function fecharJogo() {
+    if (pararJogo) { pararJogo(); pararJogo = null; }
+    $("jogo").hidden = true;
+    $("jogo-area").innerHTML = "";
+    atualizar();
+  }
+  // Sair no meio do jogo conta como derrota (e entra em descanso), pra não "trapacear"
+  $("jogo-sair").addEventListener("click", () => {
+    if (pararJogo) {
+      const jogo = JOGOS.find(j => j.nome === $("jogo-nome").textContent);
+      pararJogo(); pararJogo = null;
+      estado.descanso[jogo.id] = agora() + REGRAS.descansoJogoMs;
+      salvar();
+    }
+    fecharJogo();
+  });
+
+  /* Jogo 1: OSSO VOADOR — o morcego segue o dedo e pega ossos que caem */
+  function jogoOsso(area, info, fim) {
+    const META = 10, DURACAO = 25000;
+    const canvas = document.createElement("canvas");
+    area.appendChild(canvas);
+    const ctx = canvas.getContext("2d");
+    const W = canvas.width = 120, H = canvas.height = Math.round(120 * area.clientHeight / area.clientWidth);
+    ctx.imageSmoothingEnabled = false;
+    const imgBat = carregarImagem(SPRITES.feliz);
+    const imgOsso = carregarImagem(SPRITES.osso);
+    let batX = W / 2, ossos = [], pegos = 0, inicio = performance.now(), proximo = 0, rodando = true;
+
+    function mover(e) {
+      const r = canvas.getBoundingClientRect();
+      batX = ((e.clientX - r.left) / r.width) * W;
+    }
+    canvas.addEventListener("pointerdown", mover);
+    canvas.addEventListener("pointermove", mover);
+
+    function quadro(tAgora) {
+      if (!rodando) return;
+      const passado = tAgora - inicio;
+      if (tAgora > proximo) { ossos.push({ x: 6 + Math.random() * (W - 12), y: -6, v: 0.6 + Math.random() * 0.6 }); proximo = tAgora + 700; }
+      ctx.fillStyle = "#2B2352"; ctx.fillRect(0, 0, W, H);
+      const batY = H - 22;
+      ossos = ossos.filter(o => {
+        o.y += o.v;
+        if (Math.abs(o.x - batX) < 13 && Math.abs(o.y - batY) < 9) { pegos++; return false; }
+        ctx.drawImage(imgOsso, Math.round(o.x - 6), Math.round(o.y - 3), 12, 6);
+        return o.y < H + 6;
+      });
+      ctx.drawImage(imgBat, Math.round(batX - 15), batY - 12, 30, 23);
+      info.textContent = `${pegos}/${META} · ${Math.ceil((DURACAO - passado) / 1000)}s`;
+      if (pegos >= META) return fim(true);
+      if (passado >= DURACAO) return fim(false);
+      requestAnimationFrame(quadro);
+    }
+    requestAnimationFrame(quadro);
+    return () => { rodando = false; };
+  }
+
+  /* Jogo 2: CAÇA-COCÔ — cocôs aparecem em lugares aleatórios, toque neles */
+  function jogoCaca(area, info, fim) {
+    const META = 12, DURACAO = 20000;
+    let pegos = 0, inicio = Date.now();
+    const intervalo = setInterval(() => {
+      const passado = Date.now() - inicio;
+      info.textContent = `${pegos}/${META} · ${Math.ceil((DURACAO - passado) / 1000)}s`;
+      if (passado >= DURACAO) return fim(false);
+      const b = document.createElement("button");
+      b.className = "alvo";
+      b.setAttribute("aria-label", "Cocô");
+      b.innerHTML = img(SPRITES.coco);
+      b.style.left = Math.random() * (area.clientWidth - 56) + "px";
+      b.style.top = Math.random() * (area.clientHeight - 56) + "px";
+      b.addEventListener("pointerdown", () => {
+        b.remove(); pegos++;
+        info.textContent = `${pegos}/${META}`;
+        if (pegos >= META) fim(true);
+      });
+      area.appendChild(b);
+      setTimeout(() => b.remove(), 1200);
+    }, 650);
+    return () => clearInterval(intervalo);
+  }
+
+  /* Jogo 3: MEMÓRIA — repita a sequência de luzes */
+  function jogoMemoria(area, info, fim) {
+    const RODADAS = 5;
+    const cores = ["#FFB547", "#A78BFA", "#4FD1A0", "#FF8FB0"];
+    area.innerHTML = `<div class="memoria">${cores.map((c, i) =>
+      `<button class="luz" data-luz="${i}" style="background:${c}" aria-label="Luz ${i + 1}"></button>`).join("")}</div>`;
+    const luzes = [...area.querySelectorAll(".luz")];
+    let sequencia = [], posicao = 0, mostrando = true, ativo = true;
+    const timers = [];
+
+    function acender(i, ms = 400) {
+      luzes[i].classList.add("acesa");
+      timers.push(setTimeout(() => luzes[i].classList.remove("acesa"), ms));
+    }
+    function novaRodada() {
+      sequencia.push(Math.floor(Math.random() * 4));
+      posicao = 0; mostrando = true;
+      info.textContent = `Rodada ${sequencia.length}/${RODADAS} · observe`;
+      sequencia.forEach((i, n) => timers.push(setTimeout(() => acender(i), 700 + n * 650)));
+      timers.push(setTimeout(() => { mostrando = false; info.textContent = `Rodada ${sequencia.length}/${RODADAS} · sua vez`; },
+        700 + sequencia.length * 650));
+    }
+    area.addEventListener("pointerdown", e => {
+      const b = e.target.closest("[data-luz]");
+      if (!b || mostrando || !ativo) return;
+      const i = Number(b.dataset.luz);
+      acender(i, 200);
+      if (i !== sequencia[posicao]) { ativo = false; return fim(false); }
+      posicao++;
+      if (posicao === sequencia.length) {
+        if (sequencia.length >= RODADAS) { ativo = false; return fim(true); }
+        mostrando = true;
+        timers.push(setTimeout(novaRodada, 600));
+      }
+    });
+    novaRodada();
+    return () => { ativo = false; timers.forEach(clearTimeout); };
+  }
+
+  // Carrega um sprite pra desenhar no canvas
+  function carregarImagem(src) { const i = new Image(); i.src = src; return i; }
+
+  /* ---------- 6. INICIALIZAÇÃO ---------- */
+  // Modo demonstração: abra index.html?demo pra preencher com dados de exemplo
+  if (new URLSearchParams(location.search).has("demo")) {
+    const t = agora();
+    estado = estadoNovo(t);
+    alimentar(estado, "revisar o orçamento", t - 50 * MINUTO);
+    alimentar(estado, "ligar pro cliente sobre o contrato", t - 20 * MINUTO);
+    estado.lembretes = [
+      { id: "d1", texto: "comprar ração do gato", criadoEm: t - 30 * HORA },
+      { id: "d2", texto: "mandar e-mail pra Ana", criadoEm: t - 3 * HORA },
+    ];
+    estado.descanso.memoria = t + 12 * MINUTO;
+    if (location.hash) irPara(location.hash.slice(1));
+  }
+  atualizar();
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => navigator.serviceWorker.register("sw.js"));
+  }
+}

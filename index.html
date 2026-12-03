@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BatIdeia</title>
+<meta name="theme-color" content="#2B2352">
+<meta name="description" content="Tamagotchi de morcego que come ideias e faz cocô de lembretes.">
+<link rel="manifest" href="manifest.webmanifest">
+<!-- iPhone: ícone e modo app (tela cheia) -->
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="BatIdeia">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- ===== TELA 1: INÍCIO ===== -->
+  <section id="tela-inicio" class="tela ativa" aria-label="Início">
+    <div class="quarto">
+      <div id="quarto-fundo" class="quarto-fundo" aria-hidden="true"></div>
+      <div id="cocos-chao" class="cocos-chao"></div>
+      <div class="topo">
+        <div class="barras">
+          <div class="painel barra"><span class="rotulo">FOME</span><div class="trilho"><div id="b-fome" class="enchimento ambar"></div></div></div>
+          <div class="painel barra"><span class="rotulo">HUMOR</span><div class="trilho"><div id="b-humor" class="enchimento roxo"></div></div></div>
+          <div class="painel barra"><span class="rotulo">LIMPEZA</span><div class="trilho"><div id="b-limpeza" class="enchimento verde"></div></div></div>
+        </div>
+        <div class="barrigas">
+          <span class="rotulo-barriga">BARRIGA</span>
+          <div id="barrigas" class="barrigas-lista"></div>
+        </div>
+      </div>
+      <div class="centro">
+        <div class="balao painel-claro"><p id="fala">Tô com fome de ideia!</p></div>
+        <div id="morcego" class="morcego" role="img" aria-label="Morcego"></div>
+      </div>
+      <button id="btn-config" class="btn-icone" aria-label="Configurações"><i class="ico" data-ico="engrenagem"></i></button>
+    </div>
+    <form id="form-ideia" class="form-ideia">
+      <label for="ideia">Nova ideia <span id="contador">0/60 palavras</span></label>
+      <div class="linha">
+        <input id="ideia" type="text" autocomplete="off" placeholder="ex: ligar pro cliente" maxlength="600">
+        <button id="btn-alimentar" class="btn ambar" type="submit">ALIMENTAR</button>
+      </div>
+    </form>
+  </section>
+
+  <!-- ===== TELA 2: LEMBRETES ===== -->
+  <section id="tela-lembretes" class="tela" aria-label="Lembretes">
+    <h1 class="titulo">Lembretes</h1>
+    <p class="sub">Cocôs prontos. Limpe quando resolver!</p>
+    <ul id="lista-lembretes" class="lista"></ul>
+    <p id="vazio-lembretes" class="vazio">Nenhum cocô por aqui.</p>
+  </section>
+
+  <!-- ===== TELA 3: JOGOS ===== -->
+  <section id="tela-jogos" class="tela" aria-label="Jogos">
+    <h1 class="titulo">Jogos</h1>
+    <p class="sub">Vencer adianta até 60 min da ideia mais atrasada.</p>
+    <ul id="lista-jogos" class="lista"></ul>
+  </section>
+
+  <!-- Toast de desfazer -->
+  <div id="toast" class="toast" hidden>
+    <span id="toast-texto"></span>
+    <button id="toast-desfazer" class="btn roxo pequeno">DESFAZER</button>
+  </div>
+
+  <!-- Navbar fixa -->
+  <nav class="navbar">
+    <button class="aba ativa" data-tela="inicio"><i class="ico" data-ico="bat"></i><span>Início</span></button>
+    <button class="aba" data-tela="lembretes"><i class="ico" data-ico="coco"></i><span>Lembretes</span><b id="badge" class="badge" hidden>0</b></button>
+    <button class="aba" data-tela="jogos"><i class="ico" data-ico="controle"></i><span>Jogos</span></button>
+  </nav>
+</div>
+
+<!-- Área de minigame (tela cheia) -->
+<div id="jogo" class="jogo" hidden>
+  <div class="jogo-topo">
+    <span id="jogo-nome"></span>
+    <span id="jogo-info"></span>
+    <button id="jogo-sair" class="btn pequeno">SAIR</button>
+  </div>
+  <div id="jogo-area" class="jogo-area"></div>
+</div>
+
+<!-- Configurações -->
+<dialog id="config" class="painel dialogo">
+  <h2>Configurações</h2>
+  <p class="sub">Tudo fica salvo só neste aparelho.</p>
+  <button id="btn-exportar" class="btn ambar largo">EXPORTAR BACKUP</button>
+  <label class="btn roxo largo">IMPORTAR BACKUP<input id="arq-importar" type="file" accept=".json,application/json" hidden></label>
+  <button id="btn-fechar-config" class="btn largo">FECHAR</button>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>

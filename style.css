@@ -1,0 +1,251 @@
+/* ============================================================
+   BatIdeia – estilos
+   Pixel art: sem border-radius, cantos "em degraus" via clip-path.
+   ============================================================ */
+
+/* Fonte hospedada no próprio app (funciona offline) */
+@font-face {
+  font-family: "Pixelify Sans";
+  src: url("fonts/PixelifySans.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+
+:root {
+  --fundo: #2B2352;
+  --painel: #241C46;
+  --borda: #1B1030;
+  --texto: #F2EEFF;
+  --texto2: #B3A9D9;
+  --ambar: #FFB547;
+  --ambar-claro: #FFD27A;
+  --roxo: #A78BFA;
+  --verde: #4FD1A0;
+  --trilho: #14102A;
+  --nav-h: 76px;
+  /* canto em degrau de 3px */
+  --degrau: polygon(3px 0, calc(100% - 3px) 0, calc(100% - 3px) 3px, 100% 3px, 100% calc(100% - 3px),
+    calc(100% - 3px) calc(100% - 3px), calc(100% - 3px) 100%, 3px 100%, 3px calc(100% - 3px),
+    0 calc(100% - 3px), 0 3px, 3px 3px);
+}
+
+* { box-sizing: border-box; border-radius: 0 !important; }
+html, body { margin: 0; height: 100%; background: var(--borda); }
+body {
+  font-family: "Pixelify Sans", monospace;
+  color: var(--texto);
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+img, svg, canvas, .pix { image-rendering: pixelated; shape-rendering: crispEdges; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+[hidden] { display: none !important; }
+
+/* Container do app: no máximo largura de celular, centralizado */
+#app {
+  position: relative;
+  max-width: 480px;
+  height: 100dvh;
+  margin: 0 auto;
+  background: var(--fundo);
+  overflow: hidden;
+}
+
+/* ---------- Telas ---------- */
+.tela {
+  display: none;
+  position: absolute;
+  inset: 0 0 calc(var(--nav-h) + env(safe-area-inset-bottom)) 0;
+  overflow-y: auto;
+}
+.tela.ativa { display: flex; flex-direction: column; }
+#tela-lembretes, #tela-jogos { padding: calc(16px + env(safe-area-inset-top)) 16px 16px; }
+
+.titulo { margin: 0; font-size: 28px; font-weight: 700; color: var(--ambar-claro); }
+.sub { margin: 4px 0 16px; color: var(--texto2); font-size: 15px; }
+.vazio { color: var(--texto2); text-align: center; margin-top: 40px; }
+
+/* ---------- Painéis com canto em degrau ---------- */
+.painel {
+  background: var(--painel);
+  clip-path: var(--degrau);
+  /* borda escura "pintada" por sombra interna */
+  box-shadow: inset 0 0 0 3px var(--borda);
+}
+.painel-claro {
+  background: var(--texto);
+  color: var(--borda);
+  clip-path: var(--degrau);
+  box-shadow: inset 0 0 0 3px var(--borda);
+}
+
+/* ---------- Botões ---------- */
+.btn {
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  background: #40337A;
+  color: var(--texto);
+  font-weight: 600;
+  font-size: 15px;
+  clip-path: var(--degrau);
+  box-shadow: inset 0 0 0 3px var(--borda), inset 0 -6px 0 rgba(0,0,0,.25);
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.btn:active { transform: translateY(2px); }
+.btn.ambar { background: var(--ambar); color: var(--borda); }
+.btn.roxo { background: var(--roxo); color: var(--borda); }
+.btn.pequeno { min-height: 44px; font-size: 13px; }
+.btn.largo { width: 100%; margin-top: 10px; }
+.btn:disabled { background: #3a3358; color: #7d75a0; cursor: not-allowed; transform: none; }
+
+/* ---------- Ícones pixel (SVG gerado no app.js) ---------- */
+.ico { display: inline-flex; font-style: normal; }
+.ico svg { width: 30px; height: 24px; }
+
+/* ---------- Tela Início ---------- */
+.quarto { position: relative; flex: 1; min-height: 520px; overflow: hidden; }
+.quarto-fundo { position: absolute; inset: 0; }
+.quarto-fundo img { width: 100%; height: 100%; display: block; object-fit: cover; object-position: center bottom; }
+
+.topo {
+  position: absolute; left: 0; right: 0; top: 0;
+  padding: calc(14px + env(safe-area-inset-top)) 60px 0 16px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.barras { display: flex; gap: 8px; }
+.barra { flex: 1; min-width: 0; padding: 8px 9px 9px; display: flex; flex-direction: column; gap: 5px; }
+.rotulo { font-size: 12px; font-weight: 600; letter-spacing: .5px; }
+.trilho { background: var(--trilho); height: 10px; box-shadow: 0 0 0 2px var(--borda); }
+.enchimento { height: 100%; width: 0; transition: width .4s steps(8); }
+/* faixas = "blocos" de pixel */
+.enchimento.ambar { background: repeating-linear-gradient(90deg, var(--ambar) 0 6px, var(--trilho) 6px 8px); }
+.enchimento.roxo  { background: repeating-linear-gradient(90deg, var(--roxo) 0 6px, var(--trilho) 6px 8px); }
+.enchimento.verde { background: repeating-linear-gradient(90deg, var(--verde) 0 6px, var(--trilho) 6px 8px); }
+
+.barrigas { display: flex; align-items: center; gap: 8px; }
+.rotulo-barriga { font-size: 12px; font-weight: 700; width: 58px; }
+.barrigas-lista { flex: 1; display: flex; gap: 8px; min-width: 0; }
+.barriga { flex: 1; min-width: 0; height: 48px; padding: 7px 9px; display: flex; flex-direction: column; justify-content: space-between; }
+.barriga .tempo { font-size: 14px; font-weight: 600; white-space: nowrap; }
+.barriga .trilho { height: 6px; }
+.barriga.livre { align-items: center; justify-content: center; color: var(--texto2); font-size: 13px; }
+
+.btn-icone {
+  position: absolute; top: calc(14px + env(safe-area-inset-top)); right: 10px;
+  width: 44px; height: 44px; border: 0; background: var(--painel);
+  clip-path: var(--degrau); box-shadow: inset 0 0 0 3px var(--borda);
+  display: flex; align-items: center; justify-content: center;
+}
+.btn-icone .ico svg { width: 24px; height: 24px; }
+
+.centro {
+  position: absolute; left: 0; right: 0; top: 42%;
+  transform: translateY(-50%);
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+}
+.balao { padding: 10px 14px; max-width: 86%; position: relative; }
+.balao p { margin: 0; font-size: 17px; font-weight: 600; text-align: center; }
+.morcego { width: 246px; height: 192px; }
+.morcego img { width: 100%; height: 100%; display: block; }
+/* animações em passos, pra parecer pixel */
+.morcego.voando img { animation: flutua 1.2s steps(2) infinite; }
+.morcego.comendo img { animation: mastiga .3s steps(2) 6; }
+@keyframes flutua { 50% { transform: translateY(-8px); } }
+@keyframes mastiga { 50% { transform: scale(1.06, .94); } }
+
+.cocos-chao { position: absolute; left: 0; right: 0; bottom: 0; height: 22%; }
+.coco-chao { position: absolute; width: 44px; height: 44px; border: 0; padding: 0; background: none; }
+.coco-chao img { width: 100%; height: 100%; object-fit: contain; }
+.coco-chao.fedendo::after { content: "~"; position: absolute; top: -18px; left: 14px; color: #9BE07B; font-size: 20px; animation: flutua 1s steps(2) infinite; }
+
+.form-ideia {
+  background: var(--borda);
+  padding: 8px 16px 12px;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.form-ideia label { font-size: 13px; color: var(--texto2); display: flex; justify-content: space-between; }
+.form-ideia .linha { display: flex; gap: 8px; }
+.form-ideia input {
+  flex: 1; min-width: 0; height: 44px; padding: 0 10px; border: 0; outline: 0;
+  background: var(--trilho); font-size: 16px; /* 16px evita zoom no iPhone */
+  clip-path: var(--degrau); box-shadow: inset 0 0 0 3px #40337A;
+}
+.form-ideia input:focus { box-shadow: inset 0 0 0 3px var(--roxo); }
+.form-ideia input::placeholder { color: #8F89AB; }
+#contador.estourou { color: #FF7A7A; }
+
+/* ---------- Listas (Lembretes / Jogos) ---------- */
+.lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.item { padding: 12px; display: flex; gap: 12px; align-items: center; }
+.item .ico-grande { width: 44px; height: 44px; flex: none; }
+.item .ico-grande img { width: 100%; height: 100%; object-fit: contain; }
+.item .meio { flex: 1; min-width: 0; }
+.item .texto { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.item .meta { margin: 2px 0 0; font-size: 13px; color: var(--texto2); }
+.item.fedendo { box-shadow: inset 0 0 0 3px #6E8F3A; }
+.tag-fedendo { color: #9BE07B; font-weight: 700; }
+.status-pronto { color: var(--verde); font-weight: 700; }
+
+/* ---------- Toast desfazer ---------- */
+.toast {
+  position: absolute; left: 12px; right: 12px;
+  bottom: calc(var(--nav-h) + 12px + env(safe-area-inset-bottom));
+  background: var(--painel); clip-path: var(--degrau); box-shadow: inset 0 0 0 3px var(--roxo);
+  padding: 8px 8px 8px 14px; display: flex; align-items: center; gap: 10px; z-index: 5;
+}
+.toast span { flex: 1; font-size: 15px; }
+
+/* ---------- Navbar ---------- */
+.navbar {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  height: calc(var(--nav-h) + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--painel); border-top: 3px solid #40337A;
+  display: flex;
+}
+.aba {
+  flex: 1; position: relative; border: 0; background: none; color: var(--texto2);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px;
+  font-size: 13px; font-weight: 500;
+}
+.aba.ativa { color: var(--ambar-claro); font-weight: 700; }
+.aba.ativa::before { content: ""; position: absolute; top: -3px; left: 22%; right: 22%; height: 3px; background: var(--ambar-claro); }
+.badge {
+  position: absolute; top: 8px; left: calc(50% + 8px);
+  min-width: 18px; height: 18px; padding: 0 3px;
+  background: var(--ambar-claro); color: var(--borda); font-size: 12px;
+  display: flex; align-items: center; justify-content: center;
+}
+
+/* ---------- Minigame ---------- */
+.jogo {
+  position: fixed; inset: 0; z-index: 10; background: var(--borda);
+  display: flex; flex-direction: column; max-width: 480px; margin: 0 auto;
+}
+.jogo-topo {
+  display: flex; align-items: center; gap: 10px;
+  padding: calc(8px + env(safe-area-inset-top)) 12px 8px;
+  background: var(--painel); font-weight: 700;
+}
+.jogo-topo #jogo-nome { color: var(--ambar-claro); }
+.jogo-topo #jogo-info { flex: 1; text-align: right; }
+.jogo-area { position: relative; flex: 1; overflow: hidden; background: var(--fundo); touch-action: none; user-select: none; }
+.jogo-area canvas { width: 100%; height: 100%; display: block; }
+.alvo { position: absolute; width: 56px; height: 56px; border: 0; padding: 0; background: none; }
+.alvo img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.mensagem {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: 84%; padding: 20px; text-align: center;
+}
+.mensagem h2 { margin: 0 0 8px; color: var(--ambar-claro); }
+.mensagem p { margin: 0 0 14px; color: var(--texto2); }
+.memoria { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 24px; align-content: center; }
+.luz { aspect-ratio: 1; border: 0; clip-path: var(--degrau); box-shadow: inset 0 0 0 4px var(--borda); opacity: .35; }
+.luz.acesa { opacity: 1; box-shadow: inset 0 0 0 4px var(--texto); }
+
+/* ---------- Diálogo de configurações ---------- */
+.dialogo { border: 0; color: var(--texto); padding: 20px; width: min(340px, 90vw); }
+.dialogo::backdrop { background: rgba(10, 6, 24, .7); }
+.dialogo h2 { margin: 0; color: var(--ambar-claro); }
