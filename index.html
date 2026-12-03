@@ -43,6 +43,14 @@
     </div>
     <form id="form-ideia" class="form-ideia">
       <label for="ideia">Nova ideia <span id="contador">0/60 palavras</span></label>
+      <!-- Tipo da ideia: muda a cor do cocô e dá um efeito -->
+      <fieldset class="tipos">
+        <legend class="sr">Tipo da ideia</legend>
+        <label><input type="radio" name="tipo" value="estudo"><span><img class="pix" src="assets/sprites/coco-estudo.svg" alt="">Estudo</span></label>
+        <label><input type="radio" name="tipo" value="trabalho"><span><img class="pix" src="assets/sprites/coco-trabalho.svg" alt="">Trabalho</span></label>
+        <label><input type="radio" name="tipo" value="maluca"><span><img class="pix" src="assets/sprites/coco-maluca.svg" alt="">Maluca</span></label>
+        <label><input type="radio" name="tipo" value="livre" checked><span><img class="pix" src="assets/sprites/coco-comum.svg" alt="">Livre</span></label>
+      </fieldset>
       <div class="linha">
         <input id="ideia" type="text" autocomplete="off" placeholder="ex: ligar pro cliente" maxlength="600">
         <button id="btn-alimentar" class="btn ambar" type="submit">ALIMENTAR</button>

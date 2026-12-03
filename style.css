@@ -176,6 +176,24 @@ button { cursor: pointer; }
 .form-ideia input::placeholder { color: #8F89AB; }
 #contador.estourou { color: #FF7A7A; }
 
+/* Seletor de tipo de ideia: 4 "chips" (rádio escondido, rótulo visível) */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.tipos { border: 0; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.tipos label { display: block; cursor: pointer; }
+.tipos input { position: absolute; opacity: 0; }
+.tipos span {
+  min-height: 44px; display: flex; align-items: center; justify-content: center; gap: 4px;
+  font-size: 13px; font-weight: 600; color: var(--texto2);
+  background: var(--painel); clip-path: var(--degrau); box-shadow: inset 0 0 0 3px #40337A;
+}
+.tipos span img { width: 16px; height: 15px; }
+.tipos input:checked + span { color: var(--texto); background: #40337A; box-shadow: inset 0 0 0 3px var(--ambar-claro); }
+.tipos input:focus-visible + span { outline: 2px solid var(--roxo); outline-offset: 2px; }
+.barriga .tempo .mini { width: 13px; height: 12px; margin-right: 4px; vertical-align: -1px; }
+.tag-tipo { font-weight: 700; }
+.tipo-estudo { color: #6AB7FF; } .tipo-trabalho { color: var(--ambar); }
+.tipo-maluca { color: #FF8FB0; } .tipo-livre { color: var(--texto2); }
+
 /* ---------- Listas (Lembretes / Jogos) ---------- */
 .lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .item { padding: 12px; display: flex; gap: 12px; align-items: center; }

@@ -27,8 +27,21 @@ const REGRAS = {
   bonusJogoMs: 60 * MINUTO,  // vencer adianta até 60 min
   descansoJogoMs: 20 * MINUTO,
   desfazerMs: 6000,
+  efeitoHumorMs: 6 * HORA,   // quanto tempo dura um +15 / -10 de humor
+  enjooSeguidas: 3,          // 3 ideias seguidas do mesmo tipo = enjoo
+  enjooHumor: -10,
 };
-const CHAVE_SALVAR = "batideia-v1";
+
+/* TIPOS DE IDEIA: cada tipo tem um cocô de uma cor e um efeito.
+   (moedas e raridade entram nas próximas etapas; o tipo já fica guardado) */
+const TIPOS = {
+  estudo:   { nome: "Estudo",   coco: "coco-estudo",   humor: 15 },   // Humor +15 ao comer
+  trabalho: { nome: "Trabalho", coco: "coco-trabalho", moedas: 1.2 }, // moedas ×1,2 ao limpar
+  maluca:   { nome: "Maluca",   coco: "coco-maluca",   raro: true },  // mais chance de cocô raro
+  livre:    { nome: "Livre",    coco: "coco-comum" },                 // sem efeito
+};
+const VERSAO_ESQUEMA = 2;
+const CHAVE_SALVAR = "batideia-v1"; // mesma chave: a migração atualiza o que já está salvo
 
 /* Relógio do jogo. "deslocamento" permite ADIANTAR o tempo nos testes:
    no console do navegador, rode adiantarRelogio(5) pra pular 5 horas. */
@@ -40,12 +53,26 @@ function agora() { return Date.now() + deslocamento; }
 // Estado inicial de um morcego novinho
 function estadoNovo(t) {
   return {
-    versao: 1,
-    ideias: [],          // { id, texto, palavras, inicio, fim } (digerindo)
-    lembretes: [],       // { id, texto, criadoEm } (cocôs prontos)
+    versao: VERSAO_ESQUEMA,
+    ideias: [],          // { id, texto, palavras, tipo, inicio, fim } (digerindo)
+    lembretes: [],       // { id, texto, tipo, criadoEm } (cocôs prontos)
     ultimaRefeicao: t - 5 * HORA, // começa com um pouco de fome
     descanso: { osso: 0, caca: 0, memoria: 0 }, // quando cada jogo fica pronto
+    efeitosHumor: [],    // { valor, expira }: bônus/castigos de humor temporários
+    ultimosTipos: [],    // tipos das últimas ideias comidas (pra saber se enjoou)
   };
+}
+
+/* MIGRAÇÃO: atualiza um estado salvo por uma versão antiga do app.
+   Nada se perde: só preenche os campos novos com valores padrão. */
+function migrar(estado) {
+  const tipoValido = tp => (TIPOS[tp] ? tp : "livre");
+  for (const i of estado.ideias) i.tipo = tipoValido(i.tipo);
+  for (const l of estado.lembretes) l.tipo = tipoValido(l.tipo);
+  if (!Array.isArray(estado.efeitosHumor)) estado.efeitosHumor = [];
+  if (!Array.isArray(estado.ultimosTipos)) estado.ultimosTipos = [];
+  estado.versao = VERSAO_ESQUEMA;
+  return estado;
 }
 
 function contarPalavras(texto) {
@@ -63,21 +90,35 @@ function podeAlimentar(estado, texto) {
   return estado.ideias.length < REGRAS.barrigas && n > 0 && n <= REGRAS.maxPalavras;
 }
 
-// Come uma ideia: ela entra numa barriga e começa a digerir
-function alimentar(estado, texto, t) {
+/* Come uma ideia: ela entra numa barriga e começa a digerir.
+   Retorna false se não deu, ou { enjoou } se comeu. */
+function alimentar(estado, texto, t, tipo = "livre") {
   if (!podeAlimentar(estado, texto)) return false;
+  if (!TIPOS[tipo]) tipo = "livre";
   const palavras = contarPalavras(texto);
   estado.ideias.push({
     id: gerarId(),
     texto: texto.trim(),
     palavras,
+    tipo,
     inicio: t,
     fim: t + palavras * REGRAS.msPorPalavra,
   });
+
+  // efeitos do tipo no humor (duram algumas horas)
+  estado.efeitosHumor = estado.efeitosHumor.filter(e => e.expira > t); // tira os vencidos
+  if (TIPOS[tipo].humor) estado.efeitosHumor.push({ valor: TIPOS[tipo].humor, expira: t + REGRAS.efeitoHumorMs });
+
+  // enjoo: 3 ideias seguidas do mesmo tipo (Livre não conta, ele é "sem efeito")
+  estado.ultimosTipos = [...estado.ultimosTipos, tipo].slice(-REGRAS.enjooSeguidas);
+  const enjoou = tipo !== "livre" && estado.ultimosTipos.length === REGRAS.enjooSeguidas &&
+    estado.ultimosTipos.every(tp => tp === tipo);
+  if (enjoou) estado.efeitosHumor.push({ valor: REGRAS.enjooHumor, expira: t + REGRAS.efeitoHumorMs });
+
   // comer diminui a fome: "voltamos" a última refeição no tempo
   const fomeDepois = Math.max(0, calcularFome(estado, t) - REGRAS.fomeQueCaiAoComer);
   estado.ultimaRefeicao = t - (fomeDepois / REGRAS.fomePorHora) * HORA;
-  return true;
+  return { enjoou };
 }
 
 /* DIGESTÃO: olha as ideias e transforma em cocô (lembrete) as que já
@@ -89,7 +130,7 @@ function processarDigestao(estado, t) {
   estado.ideias = estado.ideias.filter(i => i.fim > t);
   for (const i of prontas) {
     // o cocô "nasceu" na hora em que a digestão terminou (não na hora que abrimos o app)
-    estado.lembretes.push({ id: i.id, texto: i.texto, criadoEm: i.fim });
+    estado.lembretes.push({ id: i.id, texto: i.texto, tipo: i.tipo, criadoEm: i.fim });
   }
   estado.lembretes.sort((a, b) => a.criadoEm - b.criadoEm);
   return prontas.length;
@@ -115,6 +156,8 @@ function calcularHumor(estado, t) {
   const fome = calcularFome(estado, t);
   const limpeza = calcularLimpeza(estado);
   let humor = 100 - fome * 0.5 - (100 - limpeza) * 0.6;
+  // soma os efeitos temporários ainda valendo (Estudo +15, enjoo -10...)
+  for (const e of estado.efeitosHumor || []) if (e.expira > t) humor += e.valor;
   if (estaBravo(estado, t)) humor = Math.min(humor, 15);
   return limitar(humor);
 }
@@ -151,7 +194,7 @@ function validarBackup(obj) {
 // Deixa a lógica disponível pros testes no Node
 if (typeof module !== "undefined") {
   module.exports = {
-    REGRAS, HORA, MINUTO, estadoNovo, contarPalavras, podeAlimentar, alimentar,
+    REGRAS, TIPOS, HORA, MINUTO, VERSAO_ESQUEMA, estadoNovo, migrar, contarPalavras, podeAlimentar, alimentar,
     processarDigestao, calcularFome, calcularLimpeza, calcularHumor, estaBravo,
     estaFedendo, aplicarBonus, formatarDuracao, validarBackup,
   };
@@ -179,13 +222,17 @@ function pixelSvg(linhas, cores = CORES, rotulo = "") {
   return `<svg viewBox="0 0 ${largura} ${altura}" shape-rendering="crispEdges" ${aria}>${rects}</svg>`;
 }
 
-/* Sprites em assets/ (gerados por ferramentas/gerar-sprites.py a partir do
-   gerador-pixel-art.py). Cada expressão do morcego é um arquivo. */
+/* Sprites em pixel art: assets/sprites/ (personagens, cocôs, itens, ícones)
+   e assets/cenario/ (fundo). Cada expressão do morcego é um arquivo. */
+const sprite = nome => `assets/sprites/${nome}.svg`;
 const SPRITES = {
-  feliz: "assets/bat.svg", bravo: "assets/bat-bravo.svg", comendo: "assets/bat-comendo.svg",
-  dormindo: "assets/bat-dormindo.svg", triste: "assets/bat-triste.svg",
-  coco: "assets/coco.svg", osso: "assets/osso.svg", quarto: "assets/quarto.svg",
+  feliz: sprite("bat-morcego"), comendo: sprite("bat-morcego-comendo"),
+  dormindo: sprite("bat-morcego-dormindo"), triste: sprite("bat-morcego-triste"),
+  bravo: sprite("bat-morcego-triste"), // não há sprite "bravo": usa o triste
+  coco: sprite("coco-comum"), osso: sprite("osso"), quarto: "assets/cenario/quarto.svg",
 };
+// Cocô de um lembrete: a cor vem do tipo da ideia
+const spriteCoco = l => sprite((TIPOS[l.tipo] || TIPOS.livre).coco);
 function img(src, alt = "") { return `<img class="pix" src="${src}" alt="${alt}" draggable="false">`; }
 
 // Ícones da navbar (paths do design original, em currentColor)
@@ -203,6 +250,7 @@ function iniciarApp() {
   const $ = id => document.getElementById(id);
   let estado = carregar();
   let comendoAte = 0;       // morcego fica com cara de "comendo" por uns segundos
+  let falaComendo = "";     // o que ele diz enquanto come (depende do tipo)
   let desfazer = null;      // { lembrete, timer }
   let telaAtual = "inicio";
 
@@ -210,7 +258,7 @@ function iniciarApp() {
   function carregar() {
     try {
       const salvo = JSON.parse(localStorage.getItem(CHAVE_SALVAR));
-      if (validarBackup(salvo)) return salvo;
+      if (validarBackup(salvo)) return migrar(salvo);
     } catch (e) { /* dado corrompido: começa do zero */ }
     return estadoNovo(agora());
   }
@@ -242,9 +290,16 @@ function iniciarApp() {
   campo.addEventListener("input", atualizarFormulario);
   $("form-ideia").addEventListener("submit", e => {
     e.preventDefault();
-    if (alimentar(estado, campo.value, agora())) {
+    const tipo = document.querySelector('input[name="tipo"]:checked').value;
+    const comeu = alimentar(estado, campo.value, agora(), tipo);
+    if (comeu) {
       campo.value = "";
       comendoAte = Date.now() + 2500;
+      falaComendo = comeu.enjoou ? "Bleh… de novo? Enjoei!"
+        : tipo === "estudo" ? "Nham! Estudar me deixa feliz!"
+        : tipo === "trabalho" ? "Nham! Ideia de trabalho, hein?"
+        : tipo === "maluca" ? "Nham! Que ideia doida!"
+        : "Nham nham! Que ideia boa.";
       salvar();
       atualizar();
     }
@@ -264,7 +319,7 @@ function iniciarApp() {
     const hora = new Date(t).getHours();
     const limpeza = calcularLimpeza(estado);
     const fome = calcularFome(estado, t);
-    if (Date.now() < comendoAte) return ["comendo", "Nham nham! Que ideia boa."];
+    if (Date.now() < comendoAte) return ["comendo", falaComendo];
     if (estaBravo(estado, t)) return ["bravo", "Limpa essa bagunça!!"];
     if (hora < 6) return ["dormindo", "Zzz… (sonhando com ideias)"];
     if (estado.ideias.length >= REGRAS.barrigas) return ["feliz", "Tô cheio! Digerindo…"];
@@ -287,8 +342,8 @@ function iniciarApp() {
       if (!ideia) { html += `<div class="painel barriga livre">livre</div>`; continue; }
       const total = ideia.fim - ideia.inicio;
       const pct = Math.min(100, ((t - ideia.inicio) / total) * 100);
-      html += `<div class="painel barriga" title="${escapar(ideia.texto)}">
-        <span class="tempo">${formatarDuracao(ideia.fim - t)}</span>
+      html += `<div class="painel barriga" title="${escapar(ideia.texto)} (${TIPOS[ideia.tipo].nome})">
+        <span class="tempo"><img class="pix mini" src="${spriteCoco(ideia)}" alt="">${formatarDuracao(ideia.fim - t)}</span>
         <div class="trilho"><div class="enchimento roxo" style="width:${pct}%"></div></div></div>`;
     }
     $("barrigas").innerHTML = html;
@@ -312,7 +367,7 @@ function iniciarApp() {
         const x = 4 + ((h % 20) + i * 31) % 80;
         const y = 8 + ((h >> 4) + i * 23) % 55;
         return `<button class="coco-chao ${estaFedendo(l, t) ? "fedendo" : ""}" style="left:${x}%;top:${y}%"
-          aria-label="Lembrete: ${escapar(l.texto)}" data-ir="lembretes">${img(SPRITES.coco)}</button>`;
+          aria-label="Lembrete: ${escapar(l.texto)}" data-ir="lembretes">${img(spriteCoco(l))}</button>`;
       }).join("");
     }
     atualizarFormulario();
@@ -326,9 +381,9 @@ function iniciarApp() {
     lista.innerHTML = estado.lembretes.map(l => {
       const fede = estaFedendo(l, t);
       return `<li class="painel item ${fede ? "fedendo" : ""}">
-        <span class="ico-grande">${img(SPRITES.coco)}</span>
+        <span class="ico-grande">${img(spriteCoco(l))}</span>
         <div class="meio"><p class="texto">${escapar(l.texto)}</p>
-          <p class="meta">solto há ${formatarDuracao(t - l.criadoEm)}${fede ? ' · <span class="tag-fedendo">fedendo</span>' : ""}</p></div>
+          <p class="meta"><span class="tag-tipo tipo-${l.tipo}">${TIPOS[l.tipo].nome}</span> · solto há ${formatarDuracao(t - l.criadoEm)}${fede ? ' · <span class="tag-fedendo">fedendo</span>' : ""}</p></div>
         <button class="btn ambar pequeno" data-limpar="${l.id}">LIMPAR</button></li>`;
     }).join("");
     $("vazio-lembretes").hidden = estado.lembretes.length > 0;
@@ -422,7 +477,7 @@ function iniciarApp() {
       const dados = JSON.parse(await arquivo.text());
       if (!validarBackup(dados)) throw new Error("formato");
       if (!confirm("Substituir os dados atuais pelo backup?")) return;
-      estado = dados;
+      estado = migrar(dados);
       salvar();
       $("config").close();
       atualizar();
@@ -598,11 +653,11 @@ function iniciarApp() {
   if (new URLSearchParams(location.search).has("demo")) {
     const t = agora();
     estado = estadoNovo(t);
-    alimentar(estado, "revisar o orçamento", t - 50 * MINUTO);
-    alimentar(estado, "ligar pro cliente sobre o contrato", t - 20 * MINUTO);
+    alimentar(estado, "revisar o orçamento", t - 50 * MINUTO, "trabalho");
+    alimentar(estado, "estudar capítulo 3 de cálculo", t - 20 * MINUTO, "estudo");
     estado.lembretes = [
-      { id: "d1", texto: "comprar ração do gato", criadoEm: t - 30 * HORA },
-      { id: "d2", texto: "mandar e-mail pra Ana", criadoEm: t - 3 * HORA },
+      { id: "d1", texto: "comprar ração do gato", tipo: "livre", criadoEm: t - 30 * HORA },
+      { id: "d2", texto: "app que traduz miado", tipo: "maluca", criadoEm: t - 3 * HORA },
     ];
     estado.descanso.memoria = t + 12 * MINUTO;
     if (location.hash) irPara(location.hash.slice(1));

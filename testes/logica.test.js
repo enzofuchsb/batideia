@@ -92,4 +92,69 @@ teste("formato de duração", () => {
   assert.strictEqual(L.formatarDuracao(26 * HORA), "1d 2h");
 });
 
+/* ---------- Etapa 1: tipos de ideia ---------- */
+
+teste("o cocô herda o tipo da ideia", () => {
+  const e = L.estadoNovo(T0);
+  L.alimentar(e, "estudar", T0, "estudo");
+  L.alimentar(e, "planilha", T0, "trabalho");
+  L.alimentar(e, "semtipo", T0);
+  L.processarDigestao(e, T0 + HORA);
+  assert.deepStrictEqual(e.lembretes.map(l => l.tipo), ["estudo", "trabalho", "livre"]);
+});
+
+teste("tipo inválido vira Livre", () => {
+  const e = L.estadoNovo(T0);
+  L.alimentar(e, "x", T0, "inventado");
+  assert.strictEqual(e.ideias[0].tipo, "livre");
+});
+
+teste("Estudo dá Humor +15 (por algumas horas)", () => {
+  const a = L.estadoNovo(T0), b = L.estadoNovo(T0);
+  a.ultimaRefeicao = b.ultimaRefeicao = T0 - 10 * HORA; // com fome, pro humor não bater em 100
+  L.alimentar(a, "x", T0, "livre");
+  L.alimentar(b, "x", T0, "estudo");
+  assert.strictEqual(L.calcularHumor(b, T0) - L.calcularHumor(a, T0), 15);
+  const depois = T0 + L.REGRAS.efeitoHumorMs;
+  assert.strictEqual(L.calcularHumor(b, depois), L.calcularHumor(a, depois), "o efeito acaba");
+});
+
+teste("3 ideias seguidas do mesmo tipo: enjoa (Humor -10)", () => {
+  const a = L.estadoNovo(T0), b = L.estadoNovo(T0);
+  a.ultimaRefeicao = b.ultimaRefeicao = T0 - 10 * HORA;
+  ["trabalho", "trabalho", "maluca"].forEach(tp => L.alimentar(a, "x", T0, tp));
+  assert.strictEqual(L.alimentar(b, "x", T0, "trabalho").enjoou, false);
+  assert.strictEqual(L.alimentar(b, "x", T0, "trabalho").enjoou, false);
+  assert.strictEqual(L.alimentar(b, "x", T0, "trabalho").enjoou, true);
+  assert.strictEqual(L.calcularHumor(b, T0) - L.calcularHumor(a, T0), -10);
+});
+
+teste("tipos misturados ou Livre não enjoam", () => {
+  const e = L.estadoNovo(T0);
+  L.alimentar(e, "a", T0, "maluca");
+  L.alimentar(e, "b", T0, "estudo");
+  assert.strictEqual(L.alimentar(e, "c", T0, "maluca").enjoou, false);
+  const f = L.estadoNovo(T0);
+  ["a", "b"].forEach(x => L.alimentar(f, x, T0, "livre"));
+  assert.strictEqual(L.alimentar(f, "c", T0, "livre").enjoou, false);
+});
+
+teste("migração da v1 preserva tudo e preenche o tipo", () => {
+  const v1 = {
+    versao: 1,
+    ideias: [{ id: "i1", texto: "ideia velha", palavras: 2, inicio: T0, fim: T0 + 2 * HORA }],
+    lembretes: [{ id: "l1", texto: "lembrete velho", criadoEm: T0 - HORA }],
+    ultimaRefeicao: T0 - HORA,
+    descanso: { osso: 5, caca: 0, memoria: 0 },
+  };
+  const m = L.migrar(JSON.parse(JSON.stringify(v1)));
+  assert.strictEqual(m.versao, L.VERSAO_ESQUEMA);
+  assert.strictEqual(m.ideias[0].fim, T0 + 2 * HORA);
+  assert.strictEqual(m.ideias[0].tipo, "livre");
+  assert.strictEqual(m.lembretes[0].texto, "lembrete velho");
+  assert.strictEqual(m.lembretes[0].tipo, "livre");
+  assert.strictEqual(m.descanso.osso, 5);
+  assert.deepStrictEqual(m.efeitosHumor, []);
+});
+
 console.log(`\n${ok} testes passaram`);
