@@ -136,13 +136,6 @@ button { cursor: pointer; }
 .barriga .trilho { height: 6px; }
 .barriga.livre { align-items: center; justify-content: center; color: var(--texto2); font-size: 13px; }
 
-.btn-icone {
-  position: absolute; top: calc(14px + env(safe-area-inset-top)); right: 10px;
-  width: 44px; height: 44px; border: 0; background: var(--painel);
-  clip-path: var(--degrau); box-shadow: inset 0 0 0 3px var(--borda);
-  display: flex; align-items: center; justify-content: center;
-}
-.btn-icone .ico svg { width: 24px; height: 24px; }
 
 .centro {
   position: absolute; left: 0; right: 0; top: calc(42% + 34px);
@@ -343,3 +336,37 @@ button { cursor: pointer; }
   background: var(--trilho); border: 3px solid #40337A; padding: 0 6px;
 }
 .debug-linha .btn { font-size: 12px; }
+
+/* ---------- Etapa 5: abandono ---------- */
+.bilhete { width: 82%; padding: 16px 18px; transform: rotate(-2deg); }
+.bilhete-texto { margin: 0; font-size: 17px; line-height: 1.35; }
+.bilhete-assinatura { margin: 8px 0 0; text-align: right; font-weight: 700; }
+#bilhete .btn { width: 82%; gap: 6px; }
+#bilhete .btn img { width: 16px; height: 16px; }
+.btn-remedio {
+  position: absolute; left: 50%; bottom: 24%; transform: translateX(-50%); z-index: 3; gap: 8px;
+}
+.btn-remedio img { width: 21px; height: 18px; }
+.btn-remedio:active { transform: translate(-50%, 2px); }
+
+/* ---------- Etapa 6: coleção ---------- */
+.subtitulo span { color: var(--ambar-claro); margin-left: 4px; }
+.album { list-style: none; margin: 0 0 16px; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.figurinha { padding: 8px 4px; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; text-align: center; }
+.figurinha .moldura { width: 100%; height: 52px; background: var(--trilho); display: flex; align-items: center; justify-content: center; position: relative; }
+.figurinha .moldura img { height: 36px; width: auto; max-width: 90%; }
+.album.fases .moldura { height: 64px; }
+.album.fases .moldura img { height: 48px; }
+.figurinha small { color: var(--texto2); font-size: 11px; }
+/* não descoberto: silhueta preta com "?" */
+.figurinha.oculta .moldura img { filter: brightness(0); opacity: .6; }
+.figurinha.oculta { color: var(--texto2); }
+.interrogacao { position: absolute; font-size: 22px; color: var(--ambar-claro); }
+.estatisticas { margin: 0 0 16px; padding: 6px 14px; }
+.estatisticas div { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 2px solid var(--borda); }
+.estatisticas div:last-child { border-bottom: 0; }
+.estatisticas dt { color: var(--texto2); }
+.estatisticas dd { margin: 0; font-weight: 700; color: var(--ambar-claro); }
+.backup { padding: 6px 14px 14px; margin-bottom: 8px; }
+.topo { padding-right: 16px; }
+#bilhete .btn .preco img { width: 14px; height: 14px; vertical-align: -2px; margin-right: 3px; }

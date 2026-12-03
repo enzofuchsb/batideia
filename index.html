@@ -42,11 +42,20 @@
           <div id="barrigas" class="barrigas-lista"></div>
         </div>
       </div>
-      <div class="centro">
+      <div id="centro-morcego" class="centro">
         <div class="balao painel-claro"><p id="fala">Tô com fome de ideia!</p></div>
         <div id="morcego" class="morcego" role="img" aria-label="Morcego"></div>
       </div>
-      <button id="btn-config" class="btn-icone" aria-label="Configurações"><i class="ico" data-ico="engrenagem"></i></button>
+      <!-- Quando ele foge: quarto vazio com bilhete -->
+      <div id="bilhete" class="centro" hidden>
+        <div class="painel-claro bilhete">
+          <p class="bilhete-texto">Fui dar uma volta… ninguém cuidou de mim por muito tempo. Se sentir saudade, me chama.</p>
+          <p class="bilhete-assinatura">— seu morcego</p>
+        </div>
+        <button id="btn-voltar-moedas" class="btn ambar">CHAMAR DE VOLTA <span class="preco"><img class="pix" src="assets/sprites/icone-moeda.svg" alt="moedas">50</span></button>
+        <button id="btn-voltar-jogo" class="btn roxo">ou vencer um minigame</button>
+      </div>
+      <button id="btn-remedio" class="btn roxo btn-remedio" hidden><img class="pix" src="assets/sprites/item-remedio.svg" alt="">DAR REMÉDIO (<span id="remedio-qtd">0</span>)</button>
     </div>
     <form id="form-ideia" class="form-ideia">
       <label for="ideia">Nova ideia <span id="contador">0/60 palavras</span></label>
@@ -97,7 +106,18 @@
   <section id="tela-colecao" class="tela" aria-label="Coleção">
     <h1 class="titulo">Coleção</h1>
     <p class="sub">Tudo o que você já descobriu.</p>
-    <p class="vazio">Em breve.</p>
+    <h2 class="subtitulo">Álbum de cocôs <span id="album-cocos-conta"></span></h2>
+    <ul id="album-cocos" class="album"></ul>
+    <h2 class="subtitulo">Fases <span id="album-fases-conta"></span></h2>
+    <ul id="album-fases" class="album fases"></ul>
+    <h2 class="subtitulo">Estatísticas</h2>
+    <dl id="estatisticas" class="painel estatisticas"></dl>
+    <h2 class="subtitulo">Backup</h2>
+    <div class="painel backup">
+      <p class="sub">Tudo fica salvo só neste aparelho. Exporte de vez em quando pra não perder nada.</p>
+      <button id="btn-exportar" class="btn ambar largo">EXPORTAR BACKUP</button>
+      <label class="btn roxo largo">IMPORTAR BACKUP<input id="arq-importar" type="file" accept=".json,application/json" hidden></label>
+    </div>
   </section>
 
   <!-- Toast de desfazer -->
@@ -152,6 +172,7 @@
   </div>
   <label class="debug-linha">Fase <select id="debug-fase"></select><button class="btn roxo" data-debug="fase">FORÇAR</button></label>
   <label class="debug-linha">Próximo cocô <select id="debug-raridade"><option value="comum">comum</option><option value="dourado">dourado</option><option value="cosmico">cósmico</option></select><button class="btn roxo" data-debug="raridade">FORÇAR</button></label>
+  <label class="debug-linha">Estado <select id="debug-bicho"><option>normal</option><option>triste</option><option>doente</option><option>fugiu</option></select><button class="btn roxo" data-debug="bicho">FORÇAR</button></label>
   <label class="debug-linha">Humor do sprite <select id="debug-humor"></select></label>
   <button id="debug-fechar" class="btn largo">FECHAR</button>
 </dialog>
@@ -171,14 +192,6 @@
   <p class="ganho"><img class="pix" src="assets/sprites/icone-moeda.svg" alt="Moedas"> +<span id="diario-ganho">10</span></p>
   <p id="diario-dica" class="sub">Volte amanhã pra ganhar mais.</p>
   <button id="diario-ok" class="btn ambar largo">PEGAR</button>
-</dialog>
-
-<dialog id="config" class="painel dialogo">
-  <h2>Configurações</h2>
-  <p class="sub">Tudo fica salvo só neste aparelho.</p>
-  <button id="btn-exportar" class="btn ambar largo">EXPORTAR BACKUP</button>
-  <label class="btn roxo largo">IMPORTAR BACKUP<input id="arq-importar" type="file" accept=".json,application/json" hidden></label>
-  <button id="btn-fechar-config" class="btn largo">FECHAR</button>
 </dialog>
 
 <script src="app.js"></script>

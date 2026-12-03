@@ -6,7 +6,7 @@
      2. Lógica pura (sem tela): estado, digestão, barras
         -> pode ser testada no Node (ver testes/logica.test.js)
      3. Pixel art (desenhos feitos com "mapas" de letras)
-     4. Interface: Início, Lembretes, Jogos, Configurações
+     4. Interface: Início, Lembretes, Jogos, Loja, Coleção (+ debug)
      5. Minigames
      6. Inicialização + service worker
    ============================================================ */
@@ -37,6 +37,13 @@ const REGRAS = {
   vitoriaMin: 10, vitoriaMax: 30, // moedas por vencer um minigame
   diariaBase: 10, diariaPorDia: 5, diariaMax: 60,
   noturnoInicio: 22, noturnoFim: 6, // das 22h às 6h, ganhos em dobro
+  // Abandono (o morcego nunca morre, nada se perde)
+  tristeHumor: 30, tristeFome: 80,  // "mal cuidado" = Humor < 30 ou Fome > 80…
+  tristeMs: 12 * HORA,              // …por 12 h = triste
+  doenteMs: 24 * HORA,              // triste por mais 24 h (ou Limpeza 0 por 24 h) = doente
+  fugiuMs: 48 * HORA,               // doente por mais 48 h = fugiu
+  passoBichoMs: 30 * MINUTO,        // de quanto em quanto tempo a simulação olha o bicho
+  chamarDeVoltaPreco: 50,
 };
 
 /* RARIDADE: sorteada quando o cocô nasce. Raro troca a cor do tipo. */
@@ -103,7 +110,7 @@ const TIPOS = {
   maluca:   { nome: "Maluca",   coco: "coco-maluca",   raro: true },  // mais chance de cocô raro
   livre:    { nome: "Livre",    coco: "coco-comum" },                 // sem efeito
 };
-const VERSAO_ESQUEMA = 5; // 2: tipo das ideias · 3: moedas, raridade, sequência · 4: loja e quarto · 5: fase vista
+const VERSAO_ESQUEMA = 6; // 2: tipo · 3: moedas, raridade, sequência · 4: loja/quarto · 5: fase vista · 6: abandono e coleção
 const CHAVE_SALVAR = "batideia-v1"; // mesma chave: a migração atualiza o que já está salvo
 const CHAVE_RELOGIO = "batideia-debug-relogio"; // relógio adiantado do modo debug
 
@@ -132,6 +139,10 @@ function estadoNovo(t) {
     itensNoQuarto: { parede: null, teto: null, chao1: null, chao2: null },
     remedios: 0,         // remédios guardados (consumível)
     faseVista: "filhote", // última fase já comemorada (pra saber quando evoluiu)
+    estadoBicho: "normal", // normal | triste | doente | fugiu
+    bicho: { desde: t, ruimDesde: null, sujoDesde: null, checado: t }, // relógios do abandono
+    cocosLimpos: 0,
+    colecao: { cocos: [], fases: ["filhote"] }, // o que já foi descoberto
   };
 }
 
@@ -154,6 +165,19 @@ function migrar(estado) {
   if (typeof estado.remedios !== "number") estado.remedios = 0;
   // quem já estava numa fase não ganha comemoração atrasada
   if (!FASES.some(f => f.id === estado.faseVista)) estado.faseVista = faseAtual(estado).id;
+  // v6: abandono e coleção
+  if (!ESTADOS_BICHO.includes(estado.estadoBicho)) estado.estadoBicho = "normal";
+  if (!estado.bicho) {
+    const agoraMigracao = Date.now();
+    estado.bicho = { desde: agoraMigracao, ruimDesde: null, sujoDesde: null, checado: agoraMigracao };
+  }
+  if (typeof estado.cocosLimpos !== "number") estado.cocosLimpos = 0;
+  if (!estado.colecao) {
+    // descobre o que já existe: cocôs no chão e fases até a atual
+    const indiceAtual = FASES.findIndex(f => f.id === faseAtual(estado).id);
+    estado.colecao = { cocos: [], fases: FASES.slice(0, indiceAtual + 1).map(f => f.id) };
+    estado.lembretes.forEach(l => descobrirCoco(estado, l, 0));
+  }
   if (!Array.isArray(estado.efeitosHumor)) estado.efeitosHumor = [];
   if (!Array.isArray(estado.ultimosTipos)) estado.ultimosTipos = [];
   estado.versao = VERSAO_ESQUEMA;
@@ -215,10 +239,12 @@ function processarDigestao(estado, t, sorte = Math.random) {
   estado.ideias = estado.ideias.filter(i => i.fim > t);
   for (const i of prontas) {
     // o cocô "nasceu" na hora em que a digestão terminou (não na hora que abrimos o app)
-    estado.lembretes.push({
+    const coco = {
       id: i.id, texto: i.texto, tipo: i.tipo, criadoEm: i.fim,
       raridade: sortearRaridade(i.tipo, sorte),
-    });
+    };
+    estado.lembretes.push(coco);
+    descobrirCoco(estado, coco, 0);
   }
   estado.lembretes.sort((a, b) => a.criadoEm - b.criadoEm);
   estado.totalDigeridas = (estado.totalDigeridas || 0) + prontas.length;
@@ -257,7 +283,10 @@ function moedasVitoria(desempenho, t) {
   return Math.round(REGRAS.vitoriaMin + (REGRAS.vitoriaMax - REGRAS.vitoriaMin) * d) * multiplicadorNoturno(t);
 }
 
+// Doente (ou fugido) não ganha moedas
+function podeGanharMoedas(estado) { return estado.estadoBicho !== "doente" && estado.estadoBicho !== "fugiu"; }
 function ganharMoedas(estado, valor) {
+  if (!podeGanharMoedas(estado)) return 0;
   estado.moedas += valor;
   estado.moedasTotal += valor;
   return valor;
@@ -268,6 +297,8 @@ function limparCoco(estado, id, t) {
   const l = estado.lembretes.find(x => x.id === id);
   if (!l) return null;
   estado.lembretes = estado.lembretes.filter(x => x.id !== id);
+  estado.cocosLimpos = (estado.cocosLimpos || 0) + 1;
+  descobrirCoco(estado, l, t); // se estava fedido, o fedido entra no álbum
   return ganharMoedas(estado, moedasDoCoco(l, t));
 }
 
@@ -294,6 +325,92 @@ function entradaDiaria(estado, t) {
   return { ganho: ganharMoedas(estado, base * multiplicadorNoturno(t)), dias: seq.atual };
 }
 
+/* ---------- Abandono: normal → triste → doente → fugiu ----------
+   Tudo por timestamp: ao abrir o app, "simulamos" o tempo que passou em
+   passos de 30 min, olhando Humor, Fome e Limpeza em cada momento.
+   Assim funciona igual com o app aberto ou fechado. */
+const ESTADOS_BICHO = ["normal", "triste", "doente", "fugiu"];
+
+// Como o estado estava num instante ts (só conta os cocôs que já tinham nascido)
+function fotoNoTempo(estado, ts) {
+  return Object.assign({}, estado, { lembretes: estado.lembretes.filter(l => l.criadoEm <= ts) });
+}
+
+function atualizarBicho(estado, t) {
+  const b = estado.bicho;
+  if (estado.estadoBicho === "fugiu") { b.checado = t; return estado.estadoBicho; }
+  // não volta no tempo, e no máximo 30 dias de simulação (é mais que suficiente)
+  let ts = Math.max(b.checado, t - 30 * 24 * HORA);
+  while (ts < t && estado.estadoBicho !== "fugiu") {
+    ts = Math.min(t, ts + REGRAS.passoBichoMs);
+    const foto = fotoNoTempo(estado, ts);
+    const ruim = calcularHumor(foto, ts) < REGRAS.tristeHumor || calcularFome(foto, ts) > REGRAS.tristeFome;
+    const sujo = calcularLimpeza(foto, ts) === 0;
+    b.ruimDesde = ruim ? (b.ruimDesde ?? ts) : null;
+    b.sujoDesde = sujo ? (b.sujoDesde ?? ts) : null;
+    const sujoDemais = b.sujoDesde !== null && ts - b.sujoDesde >= REGRAS.doenteMs;
+    const muda = novo => { estado.estadoBicho = novo; b.desde = ts; };
+
+    if (estado.estadoBicho === "normal") {
+      if (sujoDemais) muda("doente");
+      else if (b.ruimDesde !== null && ts - b.ruimDesde >= REGRAS.tristeMs) muda("triste");
+    } else if (estado.estadoBicho === "triste") {
+      if (sujoDemais || ts - b.desde >= REGRAS.doenteMs) muda("doente");
+    } else if (estado.estadoBicho === "doente") {
+      if (ts - b.desde >= REGRAS.fugiuMs) muda("fugiu");
+    }
+  }
+  b.checado = t;
+  return estado.estadoBicho;
+}
+
+/* CUIDAR (alimentar, limpar, jogar ou usar Remédio): cura triste e doente
+   e zera os relógios de "mal cuidado". Não traz de volta quem fugiu. */
+function cuidar(estado, t) {
+  if (estado.estadoBicho === "fugiu") return false;
+  const estava = estado.estadoBicho;
+  estado.estadoBicho = "normal";
+  Object.assign(estado.bicho, { desde: t, ruimDesde: null, sujoDesde: null, checado: Math.max(estado.bicho.checado, t) });
+  return estava !== "normal"; // true = curou
+}
+
+function usarRemedio(estado, t) {
+  if (estado.remedios < 1 || (estado.estadoBicho !== "doente" && estado.estadoBicho !== "triste")) return false;
+  estado.remedios -= 1;
+  cuidar(estado, t);
+  return true;
+}
+
+// CHAMAR DE VOLTA: pagando 50 moedas ("moedas") ou vencendo um minigame ("jogo")
+function chamarDeVolta(estado, t, como) {
+  if (estado.estadoBicho !== "fugiu") return false;
+  if (como === "moedas") {
+    if (estado.moedas < REGRAS.chamarDeVoltaPreco) return false;
+    estado.moedas -= REGRAS.chamarDeVoltaPreco;
+  }
+  estado.estadoBicho = "normal";
+  Object.assign(estado.bicho, { desde: t, ruimDesde: null, sujoDesde: null, checado: t });
+  estado.ultimaRefeicao = Math.max(estado.ultimaRefeicao, t - 5 * HORA); // volta com um pouco de fome, não faminto
+  return true;
+}
+
+/* ---------- Coleção ---------- */
+// Os 7 cocôs do álbum (na ordem do álbum)
+const ALBUM_COCOS = ["coco-comum", "coco-estudo", "coco-trabalho", "coco-maluca", "coco-dourado", "coco-cosmico", "coco-fedido"];
+const NOME_COCO = {
+  "coco-comum": "Comum", "coco-estudo": "Estudo", "coco-trabalho": "Trabalho", "coco-maluca": "Maluca",
+  "coco-dourado": "Dourado", "coco-cosmico": "Cósmico", "coco-fedido": "Fedido",
+};
+// Qual figurinha um cocô vale: raro > cor do tipo; e, se já fedeu, também o fedido
+function descobrirCoco(estado, l, t) {
+  const c = estado.colecao;
+  const raro = RARIDADES[l.raridade] && RARIDADES[l.raridade].coco;
+  const nome = raro || (TIPOS[l.tipo] || TIPOS.livre).coco;
+  if (!c.cocos.includes(nome)) c.cocos.push(nome);
+  if (t && estaFedido(l, t) && !c.cocos.includes("coco-fedido")) c.cocos.push("coco-fedido");
+}
+function descobrirFedidos(estado, t) { estado.lembretes.forEach(l => descobrirCoco(estado, l, t)); }
+
 /* ---------- Loja e quarto ---------- */
 
 /* EVOLUÇÃO: se a fase atual passou da última comemorada, marca como vista
@@ -303,6 +420,8 @@ function verificarEvolucao(estado) {
   const indice = id => FASES.findIndex(f => f.id === id);
   if (indice(atual.id) > indice(estado.faseVista)) {
     estado.faseVista = atual.id;
+    // todas as fases até a atual entram no álbum (mesmo se pulou alguma)
+    FASES.slice(0, indice(atual.id) + 1).forEach(f => { if (!estado.colecao.fases.includes(f.id)) estado.colecao.fases.push(f.id); });
     return atual;
   }
   if (indice(atual.id) < indice(estado.faseVista)) estado.faseVista = atual.id; // (só acontece no debug)
@@ -431,7 +550,8 @@ if (typeof module !== "undefined") {
     REGRAS, TIPOS, RARIDADES, POSICAO_SLOT, TAMANHO_ITEM, HORA, MINUTO, VERSAO_ESQUEMA, estadoNovo, migrar,
     sortearRaridade, estaFedido, ehNoturno, moedasDoCoco, moedasVitoria, limparCoco,
     entradaDiaria, diaDe, FASES, ITENS, SLOTS, faseAtual, itemLiberado, comprar, colocar,
-    retirar, slotsDoItem, slotDoItem, verificarEvolucao, itensDaFase, spriteMorcego, HUMORES, contarPalavras, podeAlimentar, alimentar,
+    retirar, slotsDoItem, slotDoItem, verificarEvolucao, itensDaFase, spriteMorcego, HUMORES,
+    atualizarBicho, cuidar, usarRemedio, chamarDeVolta, ganharMoedas, ALBUM_COCOS, descobrirFedidos, contarPalavras, podeAlimentar, alimentar,
     processarDigestao, calcularFome, calcularLimpeza, calcularHumor, estaBravo,
     estaFedendo, aplicarBonus, formatarDuracao, validarBackup,
   };
@@ -483,7 +603,6 @@ const ICONES = {
   bat: `<svg viewBox="0 0 12 7" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="M0 0h2v5h-2zM10 0h2v5h-2zM2 1h2v2h-2zM8 1h2v2h-2zM4 2h4v3h-4zM2 3h1v4h-1zM9 3h1v4h-1zM3 4h1v1h-1zM8 4h1v1h-1zM1 5h1v1h-1zM5 5h2v1h-2zM10 5h1v1h-1z"/></svg>`,
   coco: `<svg viewBox="0 0 9 8" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="M4 0h1v8h-1zM3 1h1v4h-1zM5 1h1v4h-1zM2 2h1v6h-1zM6 2h1v6h-1zM1 4h1v4h-1zM7 4h1v4h-1zM0 5h1v2h-1zM8 5h1v2h-1zM3 6h1v2h-1zM5 6h1v2h-1z"/></svg>`,
   controle: `<svg viewBox="0 0 12 6" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="M1 0h10v2h-10zM0 1h1v3h-1zM11 1h1v3h-1zM1 2h1v1h-1zM3 2h6v1h-6zM10 2h1v1h-1zM4 3h6v1h-6zM1 4h1v1h-1zM3 4h2v1h-2zM7 4h4v1h-4zM2 5h2v1h-2zM8 5h2v1h-2z"/></svg>`,
-  engrenagem: pixelSvg(["..C.C..", ".CCCCC.", "CCC.CCC", ".C...C.", "CCC.CCC", ".CCCCC.", "..C.C.."]),
 };
 
 /* ---------- 4. INTERFACE ---------- */
@@ -539,8 +658,10 @@ function iniciarApp() {
   $("form-ideia").addEventListener("submit", e => {
     e.preventDefault();
     const tipo = document.querySelector('input[name="tipo"]:checked').value;
+    if (estado.estadoBicho === "fugiu") return; // não tem quem coma
     const comeu = alimentar(estado, campo.value, agora(), tipo);
     if (comeu) {
+      const curou = cuidar(estado, agora());
       campo.value = "";
       comendoAte = Date.now() + 2000; // cara de "comendo" por 2 s
       falaComendo = comeu.enjoou ? "Bleh… de novo? Enjoei!"
@@ -548,6 +669,7 @@ function iniciarApp() {
         : tipo === "trabalho" ? "Nham! Ideia de trabalho, hein?"
         : tipo === "maluca" ? "Nham! Que ideia doida!"
         : "Nham nham! Que ideia boa.";
+      if (curou) falaComendo = "Nham! Já tô me sentindo melhor!";
       salvar();
       atualizar();
     }
@@ -558,8 +680,11 @@ function iniciarApp() {
     cont.textContent = `${n}/${REGRAS.maxPalavras} palavras`;
     cont.classList.toggle("estourou", n > REGRAS.maxPalavras);
     const cheio = estado.ideias.length >= REGRAS.barrigas;
-    $("btn-alimentar").disabled = cheio || !podeAlimentar(estado, campo.value);
-    campo.placeholder = cheio ? "barrigas cheias… espere digerir" : "ex: ligar pro cliente";
+    const fugiu = estado.estadoBicho === "fugiu";
+    $("btn-alimentar").disabled = fugiu || cheio || !podeAlimentar(estado, campo.value);
+    campo.disabled = fugiu;
+    campo.placeholder = fugiu ? "o morcego fugiu… chame ele de volta"
+      : cheio ? "barrigas cheias… espere digerir" : "ex: ligar pro cliente";
   }
 
   /* ----- fala e expressão do morcego ----- */
@@ -571,7 +696,8 @@ function iniciarApp() {
     const limpeza = calcularLimpeza(estado, t);
     const fome = calcularFome(estado, t);
     if (Date.now() < comendoAte) return ["comendo", falaComendo];
-    if (estado.estadoBicho === "doente") return ["doente", "Tô dodói… me cuida?"];
+    if (estado.estadoBicho === "doente") return ["doente", "Tô dodói… me dá remédio ou comida?"];
+    if (estado.estadoBicho === "triste") return ["triste", "Tô tristinho… cuida de mim?"];
     if (estaBravo(estado, t)) return ["triste", "Limpa essa bagunça!!"];
     if (hora < 6) return ["dormindo", "Zzz… (sonhando com ideias)"];
     if (estado.ideias.length >= REGRAS.barrigas) return ["feliz", "Tô cheio! Digerindo…"];
@@ -600,6 +726,23 @@ function iniciarApp() {
     }
     $("barrigas").innerHTML = html;
 
+    // fugiu: quarto vazio com bilhete
+    const fugiu = estado.estadoBicho === "fugiu";
+    $("centro-morcego").hidden = fugiu;
+    $("bilhete").hidden = !fugiu;
+    if (fugiu) {
+      $("btn-voltar-moedas").disabled = estado.moedas < REGRAS.chamarDeVoltaPreco;
+      $("btn-remedio").hidden = true;
+      desenharItensQuarto();
+      desenharCocosChao(t);
+      atualizarFormulario();
+      return;
+    }
+    // remédio à mão quando ele está triste ou doente
+    const precisa = estado.estadoBicho === "doente" || estado.estadoBicho === "triste";
+    $("btn-remedio").hidden = !(precisa && estado.remedios > 0);
+    $("remedio-qtd").textContent = estado.remedios;
+
     const [expressao, fala] = humorAtual(t);
     const chaveSprite = faseAtual(estado).id + expressao;
     if (chaveSprite !== ultimaExpressao) {
@@ -616,8 +759,12 @@ function iniciarApp() {
     $("fala").textContent = fala;
 
     desenharItensQuarto();
+    desenharCocosChao(t);
+    atualizarFormulario();
+  }
 
-    // cocôs no chão: posição "aleatória" mas fixa pra cada lembrete
+  // cocôs no chão: posição "aleatória" mas fixa pra cada lembrete
+  function desenharCocosChao(t) {
     const chao = $("cocos-chao");
     const ids = estado.lembretes.map(l => l.id + estaFedendo(l, t) + estaFedido(l, t)).join();
     if (chao.dataset.ids !== ids) {
@@ -630,7 +777,6 @@ function iniciarApp() {
           aria-label="Lembrete: ${escapar(l.texto)}" data-ir="lembretes">${img(spriteCoco(l, t))}</button>`;
       }).join("");
     }
-    atualizarFormulario();
   }
   /* Itens comprados desenhados sobre o cenário (atrás do morcego).
      Converte a posição do slot (em pixels do quarto.svg) pra CSS com a unidade --u. */
@@ -684,12 +830,15 @@ function iniciarApp() {
     if (!lembrete) return;
     confirmarDesfazer(); // se havia outro pendente, efetiva antes
     const t = agora();
+    const doenteAntes = !podeGanharMoedas(estado);
     const ganho = limparCoco(estado, id, t);
+    const curou = cuidar(estado, t);
     salvar();
     desfazer = { lembrete, ganho, timer: setTimeout(confirmarDesfazer, REGRAS.desfazerMs) };
     clearTimeout(mostrarAviso.timer);
     $("toast-desfazer").hidden = false;
-    $("toast-texto").innerHTML = `Limpo! <span class="moeda-ganho">${ICONE_MOEDA}+${ganho}</span>${ehNoturno(t) ? " (noite ×2)" : ""}`;
+    $("toast-texto").innerHTML = doenteAntes ? `Limpo! (doente não ganha moedas)${curou ? " Ele melhorou!" : ""}`
+      : `Limpo! <span class="moeda-ganho">${ICONE_MOEDA}+${ganho}</span>${ehNoturno(t) ? " (noite ×2)" : ""}${curou ? " Ele melhorou!" : ""}`;
     $("toast").hidden = false;
     atualizar();
   }
@@ -761,7 +910,7 @@ function iniciarApp() {
         info = `Fase ${faseItem.nome}`;
         botao = `<button class="btn" disabled>${preco}</button>`;
       } else if (item.consumivel) {
-        info = `Você tem ${estado.remedios} · cura doença`;
+        info = `Você tem ${estado.remedios} · cura tristeza e doença`;
         botao = `<button class="btn ambar" data-comprar="${id}" ${estado.moedas < item.preco ? "disabled" : ""}>COMPRAR ${preco}</button>`;
       } else if (!temDecoracao) {
         info = `Vai no ${item.lugar === "chao" ? "chão" : item.lugar}`;
@@ -835,10 +984,41 @@ function iniciarApp() {
     mostrarAviso.timer = setTimeout(() => { $("toast").hidden = true; $("toast-desfazer").hidden = false; }, 2500);
   }
 
+  /* ----- tela Coleção ----- */
+  function desenharColecao() {
+    const c = estado.colecao;
+    // álbum: o que não foi descoberto aparece como silhueta com "?"
+    $("album-cocos").innerHTML = ALBUM_COCOS.map(nome => {
+      const tem = c.cocos.includes(nome);
+      return `<li class="painel figurinha ${tem ? "" : "oculta"}">
+        <span class="moldura">${img(sprite(nome), tem ? NOME_COCO[nome] : "não descoberto")}${tem ? "" : '<b class="interrogacao">?</b>'}</span>
+        <span>${tem ? NOME_COCO[nome] : "???"}</span></li>`;
+    }).join("");
+    $("album-cocos-conta").textContent = `${c.cocos.length}/${ALBUM_COCOS.length}`;
+    $("album-fases").innerHTML = FASES.map(f => {
+      const tem = c.fases.includes(f.id);
+      return `<li class="painel figurinha ${tem ? "" : "oculta"}">
+        <span class="moldura">${img(sprite("bat-" + f.id), tem ? f.nome : "não descoberto")}${tem ? "" : '<b class="interrogacao">?</b>'}</span>
+        <span>${tem ? f.nome : "???"}</span><small>${f.min}+ ideias</small></li>`;
+    }).join("");
+    $("album-fases-conta").textContent = `${c.fases.length}/${FASES.length}`;
+    const linhas = [
+      ["Ideias digeridas", estado.totalDigeridas],
+      ["Cocôs limpos", estado.cocosLimpos],
+      ["Maior sequência", `${estado.sequencia.maior} ${estado.sequencia.maior === 1 ? "dia" : "dias"}`],
+      ["Moedas ganhas no total", estado.moedasTotal],
+    ];
+    $("estatisticas").innerHTML = linhas.map(([nome, valor]) => `<div><dt>${nome}</dt><dd>${valor}</dd></div>`).join("");
+  }
+
   /* ----- atualização geral (roda a cada segundo) ----- */
   function atualizar() {
     const t = agora();
     if (processarDigestao(estado, t, sorteDoProximo()) > 0) salvar(); // saiu cocô novo!
+    // abandono: normal → triste → doente → fugiu (calculado pelo tempo que passou)
+    const antes = estado.estadoBicho;
+    if (atualizarBicho(estado, t) !== antes) { salvar(); ultimaExpressao = ""; }
+    descobrirFedidos(estado, t); // cocô que virou fedido entra no álbum
     const evoluiu = verificarEvolucao(estado);
     if (evoluiu) { salvar(); comemorar(evoluiu); }
     verificarDiaria(t);
@@ -852,8 +1032,30 @@ function iniciarApp() {
     if (telaAtual === "lembretes") desenharLembretes(t);
     if (telaAtual === "jogos") desenharJogos(t);
     if (telaAtual === "loja") desenharLoja();
+    if (telaAtual === "colecao") desenharColecao();
   }
   setInterval(atualizar, 1000);
+
+  /* ----- remédio e chamar de volta ----- */
+  $("btn-remedio").addEventListener("click", () => {
+    if (usarRemedio(estado, agora())) {
+      salvar();
+      comendoAte = Date.now() + 2000;
+      falaComendo = "Ufa! Remédio bom, tô novo!";
+      ultimaExpressao = "";
+      atualizar();
+    }
+  });
+  $("btn-voltar-moedas").addEventListener("click", () => {
+    if (chamarDeVolta(estado, agora(), "moedas")) {
+      salvar();
+      comendoAte = Date.now() + 2000;
+      falaComendo = "Voltei! Senti saudade.";
+      ultimaExpressao = "";
+      atualizar();
+    }
+  });
+  $("btn-voltar-jogo").addEventListener("click", () => irPara("jogos"));
 
   /* ----- comemoração de evolução ----- */
   function comemorar(fase) {
@@ -890,8 +1092,6 @@ function iniciarApp() {
   document.addEventListener("visibilitychange", () => { if (!document.hidden) atualizar(); });
 
   /* ----- configurações: backup ----- */
-  $("btn-config").addEventListener("click", () => $("config").showModal());
-  $("btn-fechar-config").addEventListener("click", () => $("config").close());
   $("btn-exportar").addEventListener("click", () => {
     const blob = new Blob([JSON.stringify(estado, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
@@ -909,7 +1109,6 @@ function iniciarApp() {
       if (!confirm("Substituir os dados atuais pelo backup?")) return;
       estado = migrar(dados);
       salvar();
-      $("config").close();
       atualizar();
       alert("Backup importado!");
     } catch (err) {
@@ -960,12 +1159,24 @@ function iniciarApp() {
     const t = agora();
     estado.descanso[jogo.id] = t + REGRAS.descansoJogoMs;
     let msg = "Não foi dessa vez. Tente de novo em 20 min!";
+    // vencer um minigame chama de volta quem fugiu
+    if (venceu && estado.estadoBicho === "fugiu") {
+      chamarDeVolta(estado, t, "jogo");
+      salvar();
+      $("jogo-area").innerHTML = `<div class="painel mensagem"><h2>ELE VOLTOU!</h2>
+        <p>O morcego ouviu a festa e voltou pra casa. Cuida bem dele agora!</p>
+        <button class="btn ambar largo" id="jogo-ok">OK</button></div>`;
+      $("jogo-ok").onclick = fecharJogo;
+      return;
+    }
     if (venceu) {
       const ganho = aplicarBonus(estado, t);
       const moedas = ganharMoedas(estado, moedasVitoria(desempenho, t));
       msg = (ganho > 0 ? `Digestão adiantada em ${Math.round(ganho / MINUTO)} min!` : "Não tinha ideia digerindo.") +
         `<br><span class="moeda-ganho">${ICONE_MOEDA}+${moedas}</span>${ehNoturno(t) ? " (noite ×2)" : ""}`;
     }
+    // jogar (ganhando ou não) conta como cuidado; as moedas foram calculadas antes da cura
+    if (cuidar(estado, t)) msg += "<br>Brincar fez bem: ele melhorou!";
     salvar();
     $("jogo-area").innerHTML = `<div class="painel mensagem"><h2>${venceu ? "VITÓRIA!" : "FIM DE JOGO"}</h2>
       <p>${msg}</p><button class="btn ambar largo" id="jogo-ok">OK</button></div>`;
@@ -1127,6 +1338,10 @@ function iniciarApp() {
           break;
         }
         case "raridade": window.forcarRaridade($("debug-raridade").value); break;
+        case "bicho":
+          estado.estadoBicho = $("debug-bicho").value;
+          Object.assign(estado.bicho, { desde: t, ruimDesde: null, sujoDesde: null, checado: t });
+          break;
       }
       salvar();
       ultimaExpressao = "";
@@ -1139,7 +1354,9 @@ function iniciarApp() {
     const fase = faseAtual(estado);
     $("debug-info").innerHTML = `Relógio: ${new Date(agora()).toLocaleString()}<br>
       Fase: ${fase.nome} · digeridas: ${estado.totalDigeridas}<br>
-      Moedas: ${estado.moedas} · próxima raridade: ${raridadeForcada || "sorteio"}`;
+      Moedas: ${estado.moedas} · próxima raridade: ${raridadeForcada || "sorteio"}<br>
+      Bicho: ${estado.estadoBicho} desde ${new Date(estado.bicho.desde).toLocaleString()}`;
+    $("debug-bicho").value = estado.estadoBicho;
     $("debug-fase").value = fase.id;
   }
 
@@ -1160,6 +1377,9 @@ function iniciarApp() {
     estado.moedas = estado.moedasTotal = 135;
     estado.totalDigeridas = 26; // fase Vampiro: libera quase tudo na loja
     estado.faseVista = "vampiro"; // sem comemoração no demo
+    estado.cocosLimpos = 23;
+    estado.colecao = { cocos: ["coco-comum", "coco-estudo", "coco-trabalho", "coco-maluca", "coco-dourado", "coco-fedido"],
+      fases: ["filhote", "morcego", "vampiro"] };
     estado.itensComprados = ["planta", "quadro", "bola-disco", "sofa-caixao", "vela"];
     estado.itensNoQuarto = { parede: "quadro", teto: "bola-disco", chao1: "planta", chao2: "sofa-caixao" };
     estado.sequencia = { atual: 3, maior: 3, ultimoDia: diaDe(t) };

@@ -404,4 +404,147 @@ teste("migração v5: quem já está numa fase não ganha comemoração atrasada
   assert.strictEqual(L.verificarEvolucao(m), null);
 });
 
+/* ---------- Etapa 5: abandono ---------- */
+// bicho largado: sem comer desde T0 (fome passa de 80 em 10 h), sem cocôs
+const largado = () => { const e = L.estadoNovo(T0); e.ultimaRefeicao = T0; e.bicho.checado = T0; return e; };
+
+teste("bem cuidado continua normal", () => {
+  const e = L.estadoNovo(T0);
+  e.ultimaRefeicao = T0; e.bicho.checado = T0;
+  assert.strictEqual(L.atualizarBicho(e, T0 + 9 * HORA), "normal");
+});
+
+teste("fome > 80 por 12 h: triste (mesmo com o app fechado)", () => {
+  const e = largado();
+  // fome passa de 80 depois de 10 h; +12 h = 22 h
+  assert.strictEqual(L.atualizarBicho(largado(), T0 + 21 * HORA), "normal");
+  assert.strictEqual(L.atualizarBicho(e, T0 + 23 * HORA), "triste");
+});
+
+teste("triste por mais 24 h: doente; doente por mais 48 h: fugiu", () => {
+  const e = largado();
+  assert.strictEqual(L.atualizarBicho(e, T0 + 23 * HORA), "triste");
+  assert.strictEqual(L.atualizarBicho(e, T0 + 46 * HORA), "triste");
+  assert.strictEqual(L.atualizarBicho(e, T0 + 47 * HORA), "doente");
+  assert.strictEqual(L.atualizarBicho(e, T0 + 94 * HORA), "doente");
+  assert.strictEqual(L.atualizarBicho(e, T0 + 96 * HORA), "fugiu");
+});
+
+teste("abrir o app uma vez só dá o mesmo resultado que abrir toda hora", () => {
+  const aos = largado(), deUmaVez = largado();
+  for (let h = 1; h <= 100; h++) L.atualizarBicho(aos, T0 + h * HORA);
+  L.atualizarBicho(deUmaVez, T0 + 100 * HORA);
+  assert.strictEqual(aos.estadoBicho, deUmaVez.estadoBicho);
+  assert.strictEqual(aos.bicho.desde, deUmaVez.bicho.desde);
+});
+
+teste("Limpeza 0 por 24 h: doente direto", () => {
+  const e = L.estadoNovo(T0);
+  e.bicho.checado = T0;
+  e.lembretes = [1, 2, 3, 4, 5].map(i => ({ id: "c" + i, texto: "x", tipo: "livre", raridade: "comum", criadoEm: T0 }));
+  e.ultimaRefeicao = T0 + 100 * HORA; // nunca com fome
+  // (3+ cocôs deixam ele bravo, então em 12 h já fica triste; doente só com 24 h de sujeira)
+  assert.notStrictEqual(L.atualizarBicho(e, T0 + 23 * HORA), "doente");
+  assert.strictEqual(L.atualizarBicho(e, T0 + 25 * HORA), "doente", "24 h de Limpeza 0");
+});
+
+teste("cuidar cura triste e doente e zera os relógios", () => {
+  const e = largado();
+  L.atualizarBicho(e, T0 + 50 * HORA);
+  assert.strictEqual(e.estadoBicho, "doente");
+  assert.strictEqual(L.cuidar(e, T0 + 50 * HORA), true);
+  assert.strictEqual(e.estadoBicho, "normal");
+  assert.strictEqual(e.bicho.ruimDesde, null);
+});
+
+teste("doente não ganha moedas", () => {
+  const e = L.estadoNovo(T0);
+  e.estadoBicho = "doente";
+  e.lembretes = [{ id: "a", texto: "x", tipo: "livre", raridade: "dourado", criadoEm: T0 }];
+  assert.strictEqual(L.limparCoco(e, "a", T0), 0);
+  assert.strictEqual(e.moedas, 0);
+  assert.strictEqual(L.ganharMoedas(e, 30), 0);
+});
+
+teste("remédio: gasta um e cura; sem remédio ou saudável, não gasta", () => {
+  const e = L.estadoNovo(T0);
+  e.remedios = 1;
+  assert.strictEqual(L.usarRemedio(e, T0), false, "saudável não precisa");
+  e.estadoBicho = "doente";
+  assert.strictEqual(L.usarRemedio(e, T0), true);
+  assert.strictEqual(e.estadoBicho, "normal");
+  assert.strictEqual(e.remedios, 0);
+  e.estadoBicho = "doente";
+  assert.strictEqual(L.usarRemedio(e, T0), false, "acabou o remédio");
+});
+
+teste("fugiu: cuidar não traz de volta; chamar de volta custa 50 ou um minigame", () => {
+  const e = L.estadoNovo(T0);
+  e.estadoBicho = "fugiu";
+  e.moedas = 40;
+  assert.strictEqual(L.cuidar(e, T0), false);
+  assert.strictEqual(L.chamarDeVolta(e, T0, "moedas"), false, "não tem 50");
+  e.moedas = 60;
+  assert.ok(L.chamarDeVolta(e, T0, "moedas"));
+  assert.strictEqual(e.moedas, 10);
+  assert.strictEqual(e.estadoBicho, "normal");
+  e.estadoBicho = "fugiu";
+  assert.ok(L.chamarDeVolta(e, T0, "jogo"));
+  assert.strictEqual(e.moedas, 10, "pelo jogo não cobra");
+});
+
+teste("fugido: ideias e cocôs continuam pelo timestamp", () => {
+  const e = L.estadoNovo(T0);
+  L.alimentar(e, "ideia", T0);
+  e.estadoBicho = "fugiu";
+  L.processarDigestao(e, T0 + HORA);
+  assert.strictEqual(e.lembretes.length, 1);
+  assert.strictEqual(L.atualizarBicho(e, T0 + 500 * HORA), "fugiu", "fugido não muda sozinho");
+});
+
+/* ---------- Etapa 6: coleção e backup ---------- */
+
+teste("álbum: o cocô entra quando nasce (raro no lugar da cor do tipo)", () => {
+  const e = L.estadoNovo(T0);
+  L.alimentar(e, "a", T0, "estudo");
+  L.alimentar(e, "b", T0, "maluca");
+  L.processarDigestao(e, T0 + HORA, (() => { const s = [0.99, 0.10]; return () => s.shift(); })());
+  assert.deepStrictEqual(e.colecao.cocos.sort(), ["coco-dourado", "coco-estudo"]);
+});
+
+teste("álbum: fedido entra quando o cocô fede; limpar conta na estatística", () => {
+  const e = L.estadoNovo(T0);
+  e.lembretes = [{ id: "a", texto: "x", tipo: "livre", raridade: "comum", criadoEm: T0 }];
+  L.descobrirFedidos(e, T0 + 49 * HORA);
+  assert.ok(e.colecao.cocos.includes("coco-fedido"));
+  L.limparCoco(e, "a", T0 + 50 * HORA);
+  assert.strictEqual(e.cocosLimpos, 1);
+});
+
+teste("álbum de fases: pular fases registra todas até a atual", () => {
+  const e = L.estadoNovo(T0);
+  e.totalDigeridas = 30;
+  L.verificarEvolucao(e);
+  assert.deepStrictEqual(e.colecao.fases, ["filhote", "morcego", "vampiro"]);
+});
+
+teste("backup da v1 importado hoje: migra até a versão atual sem perder nada", () => {
+  const v1 = {
+    versao: 1,
+    ideias: [{ id: "i", texto: "ideia", palavras: 1, inicio: T0, fim: T0 + HORA }],
+    lembretes: [{ id: "l", texto: "lembrete", criadoEm: T0 - HORA }],
+    ultimaRefeicao: T0, descanso: { osso: 0, caca: 0, memoria: 0 },
+  };
+  const m = L.migrar(JSON.parse(JSON.stringify(v1)));
+  assert.strictEqual(m.versao, L.VERSAO_ESQUEMA);
+  assert.strictEqual(m.ideias[0].texto, "ideia");
+  assert.strictEqual(m.lembretes[0].texto, "lembrete");
+  assert.strictEqual(m.estadoBicho, "normal");
+  assert.deepStrictEqual(m.colecao.cocos, ["coco-comum"]);
+  assert.deepStrictEqual(m.colecao.fases, ["filhote"]);
+  assert.strictEqual(m.cocosLimpos, 0);
+  // o que exportamos é o próprio estado: exportar e importar de novo dá o mesmo
+  assert.deepStrictEqual(L.migrar(JSON.parse(JSON.stringify(m))), m);
+});
+
 console.log(`\n${ok} testes passaram`);
